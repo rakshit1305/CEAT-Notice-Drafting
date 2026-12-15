@@ -90,7 +90,8 @@ def load_documents(matter_id) -> dict[str, Doc]:
     if not matter_id:
         return out
     for r in DB.q("SELECT file_name, file_mime, content_hash, doc_kind,"
-                  " CASE WHEN doc_kind = 'image' THEN file_bytes END AS file_bytes,"
+                  " CASE WHEN doc_kind = 'image' OR extraction_note LIKE '%%also sent to the vision%%'"
+                  " THEN file_bytes END AS file_bytes,"
                   " extracted_text, extracted_tables, extraction_note"
                   " FROM matter_documents WHERE matter_id = %s ORDER BY id", (matter_id,)):
         d = Doc(name=r["file_name"], kind=r["doc_kind"], text=r["extracted_text"] or "",
@@ -99,6 +100,14 @@ def load_documents(matter_id) -> dict[str, Doc]:
         if d.kind == "image" and r["file_bytes"] is not None:
             d.b64 = base64.b64encode(bytes(r["file_bytes"])).decode()
             d.mime = r["file_mime"] or "image/jpeg"
+        elif r["file_bytes"] is not None:
+            # A PDF or Word file whose text was read but whose photos also go to
+            # the vision model: the photos are not stored, so take them again.
+            try:
+                from .extract import extract as _extract
+                d.images = _extract(d.name, bytes(r["file_bytes"])).images
+            except Exception:
+                pass
         out[d.digest] = d
     return out
 

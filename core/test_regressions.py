@@ -5,6 +5,7 @@ No API key is needed — the model is simulated where the AI path is tested.
 """
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -150,7 +151,8 @@ def test_consumer_no_placeholder_for_missing_inspection():
 
 def test_consumer_deny_then_admit_becomes_limited_admission():
     t = text("consumer", CONSUMER_FIXED)
-    p2 = [l for l in t.split("\n") if l.startswith("With reference to para 2 ")][0]
+    # para-wise replies are numbered now, as in the approved reply ("2. With reference to para 2 …")
+    p2 = [l for l in t.split("\n") if re.sub(r"^\s*\d+\.\s*", "", l).startswith("With reference to para 2 ")][0]
     assert "admit only to the limited extent" in p2 and "deny the contents thereof" not in p2
 
 
@@ -644,10 +646,11 @@ def test_consumer_demands_are_listed_not_run_together():
     c["paras"] = [dict(p, text=p["text"].replace("The demands for", "The claims for"))
                   for p in c["paras"]]
     t = text("consumer", c)
-    assert "The demands raised in the Said Notice, namely:" in t
-    assert "(a) Replace four tyres free of cost or refund INR 32,000/-;" in t
-    assert "(d) Pay INR 20,000/- towards cost of legal notice," in t
-    assert "are each wholly untenable" in t
+    # Each demand answered on its own lettered line with its reason, as the
+    # approved consumer-reply sample does — not one run-on sentence.
+    assert "As to the demands raised in the Said Notice, we say as follows:" in t
+    assert "(a) The demand that we replace four tyres free of cost or refund INR 32,000/- is denied" in t
+    assert "(d) The demand that we pay INR 20,000/- towards cost of legal notice is denied" in t
 
 
 def test_amounts_in_reply_paragraphs_are_formatted():

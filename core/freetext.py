@@ -428,9 +428,13 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
             v["agreement_date"] = ds[0]
             if kind == "renewal" and len(ds) > 1:
                 v["expiry_date"] = ds[1]
-        cl = re.search(r"clause\s*(?:no\.?)?\s*([0-9]+(?:\.[0-9]+)*[A-Za-z]?)", t, re.I)
+        cl = re.search(r"clause\s*(?:no\.?)?\s*([0-9]+(?:\.[0-9]+)*(?:\([a-z0-9]+\))?[A-Za-z]?)", t, re.I)
         if cl:
             v["clause_no"] = cl.group(1)
+        gov = re.search(r"\bgoverning\s+(.+?)(?:;|\.\s|$|,?\s*(?:terminable|under\s+clause|clause\s+\d))",
+                        t, re.I | re.S)
+        if gov and kind in ("termination", "renewal"):
+            v["subject_of"] = " ".join(gov.group(1).split()).strip(" ,.;")
         if kind == "fm":
             if re.search(r"\bceat\b[^.]{0,40}\binvok", t, re.I):
                 v["direction"] = "Invoking"
@@ -466,6 +470,20 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
             re.search(r"\bClauses?\s+([\d.]+(?:\([a-z0-9]+\))?)", t, re.I)
         if m:
             v["obligation_clause"] = m.group(1).rstrip(".")
+        # "… required to <obligation>. <what happened>"
+        ob = re.search(r"\b(?:required|obliged|bound)\s+to\s+(.+?)(?:\.\s+|;\s*|$)", t, re.I | re.S)
+        if ob:
+            v["obligation"] = " ".join(ob.group(1).split()).strip(" ,.;")
+            rest = t[ob.end():].strip()
+            rest = re.sub(r"(?i)^(?:but|however|instead)[,\s]+", "", rest)
+            if len(rest) > 20:
+                v["facts"] = " ".join(rest.split())
+
+    elif qid == "wind" and kind in ("termination", "renewal"):
+        v["wind_down"] = t
+        m = re.search(r"\bdues\s+of\s+(?:INR|Rs\.?|₹)?\s*(" + MONEY_RX + ")", t, re.I)
+        if m and kind == "termination":
+            v["dues"] = m.group(1).replace(",", "")
 
     elif qid == "sched":
         rows_ = _rows_from_lines(t, ["ref", "date", "amt", "finding"])
@@ -509,6 +527,18 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
             re.search(r"([+\-]?\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:increase|decrease|revision|across)", t, re.I)
         if m:
             v["price_change_pct"] = m.group(1).lstrip("+")
+
+    if qid == "refencl":
+        # "Ref. CEAT/LEGAL/BP/2026/044; Encl.: Schedule of claims"
+        m = re.search(r"(?:our\s+)?ref(?:erence)?\.?\s*(?:no\.?)?\s*[:#-]?\s*([^;\n]+?)\s*(?=;|\n|encl|$)",
+                      t, re.I)
+        if m and re.search(r"\d", m.group(1)):
+            v["our_ref"] = m.group(1).strip(" .,")
+        m = re.search(r"encl(?:osures?|osed)?\.?\s*[:-]?\s*(.+)$", t, re.I | re.S)
+        if m:
+            v["enclosures"] = " ".join(m.group(1).split()).strip(" .;")
+        elif "our_ref" not in v and t:
+            v["enclosures"] = " ".join(t.split()).strip(" .;")
 
     return {k: x for k, x in v.items() if x not in ("", None, [], {})}
 
@@ -756,15 +786,22 @@ def narrative(kind: str, text: str) -> tuple[dict, dict, list]:
         put("part_payment", _after(t, r"[^.]*part[- ]?pay", r"[.;\n]") or t)
 
     # how it goes out, and who signs
-    for mode in ("hand delivery", "speed post", "courier", "whatsapp", "email"):
-        if re.search(r"\b" + mode.replace(" ", r"\s+") + r"\b", t, re.I):
-            put("mode", "BY " + mode.upper())
-            break
+    # The whole phrase, not the first mode word found: "By Registered Post A.D.
+    # and email" once came out as BY EMAIL.
+    from .normalise import mode as _mode
+    mm = re.search(r"\bmode(?:\s+of\s+(?:service|delivery|dispatch))?\s*[:\-–—]\s*([^\n]+)", t, re.I) or \
+        re.search(r"\b((?:by|through|via)\s+(?:regist\w*\s+post|speed\s+post|courier|hand|e-?mail|"
+                  r"whatsapp)[^\n;]*)", t, re.I)
+    if mm:
+        put("mode", _mode(mm.group(1).strip().rstrip(".")))
     # Not _after(): "Mr. A. Verma" is full of full stops, so the line runs to
     # the end of the line and the trailing stop is trimmed afterwards.
     ms = re.search(r"\b(?:signator(?:y|ies)|signed by|to be signed by)\b\s*[:\-–—]?\s*([^\n]+)",
                    t, re.I)
     sig = ms.group(1).strip().rstrip(".").strip() if ms else ""
+    if re.search(r"\bauthori[sz]ed\s+to\s+sign|\bauthority\s+confirmed", sig, re.I):
+        put("authority_confirmed", True)
+    sig = re.sub(r"\s*\((?:[^)]*authori[sz]\w*[^)]*)\)", "", sig).strip(" ,.;")
     if sig:
         segs = _segs(sig.replace("—", ",").replace(" - ", ", "))
         if segs:

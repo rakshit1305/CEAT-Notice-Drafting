@@ -53,7 +53,8 @@ def _prompt(kind: str, case: dict, docs: list[Doc]) -> str:
     doc_blocks = []
     for d in docs:
         if d.kind in ("tables", "text"):
-            doc_blocks.append(f"===== DOCUMENT: {d.name} =====\n{d.as_prompt()}")
+            focus = [str(case.get(k) or "") for k in ("noticee_name", "firm_name", "dealer_code")]
+            doc_blocks.append(f"===== DOCUMENT: {d.name} =====\n{d.as_prompt(focus)}")
     documents = "\n\n".join(doc_blocks) or "(no readable documents attached)"
 
     cols = {t: [c[0] for c in TABLE_COLS[t]] for t in TABLE_COLS}
@@ -71,6 +72,14 @@ def _prompt(kind: str, case: dict, docs: list[Doc]) -> str:
             qid = str(k)[len("_raw_"):]
             typed_blocks.append(f"--- answer to: {qtitle.get(qid, qid)} ---\n{v}")
     typed_answers = "\n\n".join(typed_blocks) or "(nothing typed into the answer boxes)"
+    # Fields with a fixed set of answers. The model wrote "breach" and
+    # "individual/proprietor", which the drafting code then failed to recognise.
+    choices = []
+    for q in _questions(kind):
+        if q.kind in ("chips", "choice") and q.options and len(q.fills) == 1:
+            vals = [o[0] for o in q.options]
+            choices.append(f"- {q.fills[0]}: one of " + " | ".join(f'"{v}"' for v in vals))
+    choices_txt = "\n".join(choices) or "- (none)"
 
     return f"""You are the analysis step of CEAT Limited's legal notice drafting console.
 You are preparing a {SK.notice_ref(kind).kind} — {ref.when_to_use or kind}.
@@ -135,6 +144,9 @@ RETURN ONLY JSON, no prose, exactly this shape:
 WHAT THE FIELDS MEAN (use a key only for exactly this meaning):
 {chr(10).join(f"- {k}: {v}" for k, v in FIELD_HELP.items())}
 
+FIELDS WITH FIXED ANSWERS — return exactly one of the listed values, spelt as shown:
+{choices_txt}
+
 RULES FOR THIS NOTICE TYPE:
 {_KIND_RULES.get(kind, "- (none beyond the above)")}
 
@@ -164,25 +176,57 @@ _KIND_RULES = {
         "- notice_date is the date printed on the incoming notice, not today's date and not the "
         "reply date.\n"
         "- Set claim_date / inspection only from CEAT's own records the user gave you, never from "
-        "the consumer's allegations."),
+        "the consumer's allegations.\n"
+        "- paras: one row per numbered paragraph of the incoming notice (n = its number). stance and "
+        "text only where the user or CEAT's records answer that paragraph — leave them empty "
+        "otherwise; never write CEAT's answer from your own view of the facts.\n"
+        "- demands: one row per separate demand in the incoming notice (replace or refund, "
+        "compensation, costs of the notice, …), each with its amount as stated."),
     "breach": (
         "- For a sole proprietorship, noticee_name is the proprietor's personal name and firm_name "
         "is the firm. If the proprietor's name is not given, leave noticee_name out and say so in "
-        "\"missing\" — do not copy the firm name into it."),
+        "\"missing\" — do not copy the firm name into it.\n"
+        "- dues is the amount outstanding that curing the breach requires; interest is the rate the "
+        "agreement or the user gives, digits only.\n"
+        "- cure_period: if the agreement gives a cure or remedy period, use that period (e.g. "
+        "\"15 (FIFTEEN) days\"), never a shorter one.\n"
+        "- breach_facts carry the particulars: invoice numbers, dates, amounts, reminders sent and "
+        "when. Where several invoices or items are involved, also return them in schedule."),
     "termination": (
         "- clause_no is the clause that PERMITS TERMINATION. obligation_clause is the clause that "
         "imposed the obligation broken. They are usually different — never copy one into the other.\n"
         "- facts are what the other party did or failed to do. Internal approvals, who authorised the "
-        "termination and what CEAT intends to do next are NOT facts of the breach: leave them out."),
+        "termination and what CEAT intends to do next are NOT facts of the breach: leave them out.\n"
+        "- Where an audit or investigation report is attached, facts must name it (number and date), "
+        "the period covered, how many items were examined and how many were found wrong, the total "
+        "amount involved, and each category of finding — one category per line.\n"
+        "- schedule: one row per item found wrong (claim, invoice, credit note), with ref, date, amt "
+        "and finding exactly as the report gives them. Return EVERY such row, not a sample.\n"
+        "- dues is the total the other party owes BEFORE any security deposit is appropriated; "
+        "deposit_held is the deposit. Do not net one off against the other — the notice does that.\n"
+        "- wind_down: one obligation per line, each with the clause that imposes it where the "
+        "agreement gives one (e.g. \"return all unused warranty claim forms (Clause 13.1(c))\").\n"
+        "- ground is \"Breach\" when termination is for a breach; effect_on_receipt is \"Yes\" when "
+        "the clause or the user says termination is effective on receipt, and then effective_date "
+        "is left out."),
     "fm": (
         "- fm_event is the event itself. affected is what the Company cannot perform. impact is how "
         "long it will last. Keep them in their own fields.\n"
         "- attn_name is a contact person at the other party; never put a person in noticee_name when "
-        "the counterparty is a company."),
+        "the counterparty is a company.\n"
+        "- quantities: one row per month or delivery from the schedule or order — period, scheduled, "
+        "delivered, pending, due date.\n"
+        "- mitigation: one step per line."),
     "price": (
         "- prices is the SKU-wise table (sku, old, nw, pct). If only one overall percentage is given, "
         "put it in price_change_pct and leave prices empty.\n"
-        "- A price table typed into an answer box counts exactly as much as one in a file: read it."),
+        "- A price table typed into an answer box counts exactly as much as one in a file: read it.\n"
+        "- price_working: if the agreement's price clause requires the notice to state the working, "
+        "set it out one step per line from the documents (index, source, base value, current value, "
+        "variation, threshold, weightage, resulting %). Copy figures; never compute one that is not "
+        "given — name what is missing instead.\n"
+        "- If the agreement's notice clause asks for notices to be marked for the attention of a "
+        "named officer (e.g. its Director), put that person in attn_name and attn_desig."),
     "recovery": (
         "- The amount is the outstanding balance; it must equal the sum of the statement-of-account "
         "rows you return."),
@@ -192,8 +236,9 @@ _KIND_RULES = {
         "doing. Never put the infringement into cnd_right or the right into cnd_acts.\n"
         "- cnd_acts must carry particulars: what is being done, where, and since when. Do not "
         "summarise them away into \"infringing the Company's trademarks\" — copy the specifics.\n"
-        "- cnd_stop is the list of acts that must STOP, one per line. An act CEAT wants PERFORMED "
-        "(returning stock, paying dues) does not belong there.\n"
+        "- cnd_stop is the list of demands, one per line: first each act that must STOP, then each "
+        "act CEAT wants PERFORMED (recall stock, deliver up moulds, take down listings, disclose "
+        "suppliers, render accounts) — each starting with its verb.\n"
         "- cnd_first_noticed is the date CEAT became aware, not the date of the infringement.\n"
         "- A registration number and class belong in cnd_right, exactly as given. Never invent one."),
     "generic": (
@@ -359,19 +404,28 @@ def _call_text(kind: str, case: dict, docs: list[Doc]) -> Found:
 
 
 def _call_vision(kind: str, case: dict, images: list[Doc]) -> Found:
-    """Cheque photos, bank memos, scanned notices."""
+    """Cheque photos, bank memos, scanned notices: every picture each Doc
+    carries (Doc.vision_images() — a scanned PDF's pages, the photos inside a
+    PDF or Word file), each file's pictures after a line naming it."""
     from . import models as MODELS
     client, s = _client()
     out = Found(used_model=True)
     content = [{"type": "text", "text": _prompt(kind, case, []) +
                 "\n\nThe documents are the attached images. Read them."}]
     cap = MODELS.max_images(MODELS.pick("vision")[0])
-    if len(images) > cap:
-        out.notes.append(f"{len(images)} images attached; this vision model takes {cap} per "
-                         f"request, so the first {cap} were read. Run again with the rest.")
-    for im in images[:cap]:
+    pics = [(im, mime, b64) for im in images for mime, b64 in im.vision_images()]
+    if len(pics) > cap:
+        left = ", ".join(dict.fromkeys(im.name for im, _, _ in pics[cap:]))
+        out.notes.append(f"{len(pics)} images attached; this vision model takes {cap} per "
+                         f"request, so the first {cap} were read — {len(pics) - cap} from "
+                         f"{left} were not. Run again with the rest.")
+    named = None
+    for im, mime, b64 in pics[:cap]:
+        if im is not named:
+            content.append({"type": "text", "text": f"===== DOCUMENT: {im.name} ====="})
+            named = im
         content.append({"type": "image_url",
-                        "image_url": {"url": f"data:{im.mime};base64,{im.b64}"}})
+                        "image_url": {"url": f"data:{mime};base64,{b64}"}})
     try:
         rsp = _chat(
             client, "vision", temperature=0,
@@ -386,7 +440,7 @@ def _call_vision(kind: str, case: dict, images: list[Doc]) -> Found:
     out.values = data.get("values") or {}
     out.evidence = data.get("evidence") or {}
     out.missing = [str(x) for x in (data.get("missing") or [])]
-    out.notes = [str(x) for x in (data.get("notes") or [])]
+    out.notes += [str(x) for x in (data.get("notes") or [])]     # keep the cap note above
     return out
 
 
@@ -609,9 +663,18 @@ def deterministic(kind: str, case: dict, docs: list[Doc]) -> Found:
                 if dirs:
                     out.values.setdefault("directors", dirs)
                     out.evidence.setdefault("directors", d.name)
-            if clause:
-                out.values["clause_no"] = clause[1]
-                out.evidence["clause_no"] = d.name
+            # The clause and the agreement date come from the agreement itself.
+            # Taking the first "Clause N" and the first date from whichever file
+            # was read last put the audit clause (7.3) and the audit date into a
+            # termination notice.
+            is_agr = _is_agreement(d.name, t)
+            ccl = _clause_for(kind, t) if is_agr else None
+            if ccl:
+                out.values["clause_no"] = ccl
+                out.evidence["clause_no"] = f"{d.name}: the {_CLAUSE_CUE[kind][1]} clause"
+            elif clause and kind not in _CLAUSE_CUE and kind not in ("breach",):
+                out.values.setdefault("clause_no", clause[1])
+                out.evidence.setdefault("clause_no", d.name)
             if kind == "s138":
                 # The demand is the cheque total, never "the largest amount in the
                 # file" — that is usually the invoice.
@@ -623,9 +686,10 @@ def deterministic(kind: str, case: dict, docs: list[Doc]) -> Found:
             elif amts and kind == "recovery":
                 out.values.setdefault("amount", amts[0])
                 out.evidence.setdefault("amount", f"{d.name}: largest amount found")
-            if dts:
-                out.values.setdefault("agreement_date", dts[0])
-                out.evidence.setdefault("agreement_date", d.name)
+            adt = _agreement_date(t) if is_agr else None
+            if adt:
+                out.values["agreement_date"] = adt
+                out.evidence["agreement_date"] = f"{d.name}: date of execution"
             if kind == "consumer" and len(t) > 200:
                 out.values.setdefault("incoming", t)
                 out.evidence.setdefault("incoming", d.name)
@@ -641,11 +705,68 @@ def deterministic(kind: str, case: dict, docs: list[Doc]) -> Found:
                         f"{d.name}: {n} numbered paragraphs found. Set a stance for each — they are "
                         f"deliberately left blank rather than denied by default.")
 
-        elif d.kind == "image":
+        elif d.kind == "image" and not llm_ready():
             out.notes.append(f"{d.name}: an image — no model key configured, so it was not read.")
         elif d.kind == "error":
             out.notes.append(f"{d.name}: {d.note}")
     return out
+
+
+# Which clause each contract notice turns on, found by its heading in the
+# agreement: (pattern, plain name, take the first sub-clause?).
+_CLAUSE_CUE = {
+    "termination": (r"terminat", "termination", True),
+    "fm": (r"force\s+majeure", "force majeure", False),
+    "price": (r"price\s+(?:variation|revision|adjustment|escalation)|price", "price variation", False),
+    "renewal": (r"renew", "renewal", False),
+}
+_MONTHS = ("january|february|march|april|may|june|july|august|september|october|november|december|"
+           "jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec")
+
+
+def _is_agreement(name: str, text: str) -> bool:
+    head = (name + " " + text[:400]).lower()
+    return bool(re.search(r"\b(?:agreement|contract|memorandum of understanding)\b", head))
+
+
+def _clause_for(kind: str, text: str) -> str | None:
+    cue = _CLAUSE_CUE.get(kind)
+    if not cue:
+        return None
+    pats, _name, sub = cue
+    lines = text.splitlines()
+    # the most specific heading first: "Price Variation" before "Price and Payment"
+    for pat in pats.split("|price") if kind == "price" else [pats]:
+        pat = pat or "price"
+        for i, line in enumerate(lines):
+            m = re.match(r"^\s*(?:clause\s*)?(\d{1,2})\.?\s+([A-Za-z][^\n]{0,80})$", line.strip(), re.I)
+            if m and re.search(pat, m.group(2), re.I) and len(m.group(2).split()) <= 8:
+                if sub:
+                    for nxt in lines[i + 1:i + 6]:
+                        s2 = re.match(rf"^\s*({m.group(1)}\.\d{{1,2}})\b", nxt)
+                        if s2:
+                            return s2.group(1)
+                return m.group(1)
+    # No headings: "Clause 12.1: the Company may terminate this Agreement …"
+    for pat in pats.split("|price") if kind == "price" else [pats]:
+        pat = pat or "price"
+        m = re.search(rf"clause\s*(\d{{1,2}}(?:\.\d{{1,2}})*(?:\([a-z]\))?)\s*[:.,–-]?\s*[^.\n]{{0,80}}?{pat}",
+                      text, re.I)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _agreement_date(text: str) -> str | None:
+    head = text[:2500]
+    m = re.search(rf"(\d{{1,2}})(?:st|nd|rd|th)?\s+day\s+of\s+({_MONTHS})\.?,?\s+(\d{{4}})", head, re.I) \
+        or re.search(rf"(?:dated|made|entered\s+into|executed)[^.\n]{{0,60}}?\b(\d{{1,2}})(?:st|nd|rd|th)?"
+                     rf"\s+({_MONTHS})\.?,?\s+(\d{{4}})", head, re.I)
+    if m:
+        return iso(f"{m.group(1)} {m.group(2)} {m.group(3)}")
+    m = re.search(r"(?:dated|made|entered\s+into|executed|effective)[^.\n]{0,60}?(\d{1,2}[./-]\d{1,2}[./-]\d{4})",
+                  head, re.I)
+    return iso(m.group(1)) if m else None
 
 
 _BAD_BANK = re.compile(r"cheque\s*no|dated|for\s*inr|drawn\s*on", re.I)
@@ -952,6 +1073,13 @@ def analyse(kind: str, case: dict, docs: list[Doc]) -> Found:
                 if k not in found.values or found.values[k] in (None, "", [], {}):
                     found.values[k] = v
                     found.evidence.setdefault(k, evs.get(k, "read from what you typed"))
+                elif vals is ft_vals and k not in TABLE_COLS and v not in (None, "", [], {}) \
+                        and str(v).strip() != str(found.values[k]).strip():
+                    # A direct answer to the question beats a value guessed from
+                    # a file: "Clause 12.1(a)" typed in the box, not the "12.1"
+                    # heading the agreement was searched for.
+                    found.values[k] = v
+                    found.evidence[k] = evs.get(k, "read from what you typed")
         for n in nv_notes:
             if n not in found.notes:
                 found.notes.append(n)
@@ -962,12 +1090,14 @@ def analyse(kind: str, case: dict, docs: list[Doc]) -> Found:
     if not llm_ready():
         base.notes.append("No model key configured — your answers and any documents were read "
                           "directly. Set GROQ_API_KEY to have them actually reasoned over.")
-        return _fix_noticees(case, with_typed(base))
+        return _finish(kind, case, _fix_noticees(case, with_typed(base)))
 
     readable = [d for d in docs if d.kind in ("tables", "text")]
     if story_doc:
         readable = readable + [story_doc]
-    images = [d for d in docs if d.kind == "image"]
+    # Photos and scanned PDFs first, then the pictures inside documents whose
+    # text the text model reads anyway — so the vision model's cap falls on those.
+    images = sorted((d for d in docs if d.vision_images()), key=lambda d: d.kind != "image")
 
     merged = Found(values=dict(base.values), evidence=dict(base.evidence),
                    notes=list(base.notes), missing=[], used_model=True)
@@ -994,8 +1124,22 @@ def analyse(kind: str, case: dict, docs: list[Doc]) -> Found:
                 merged.evidence[k] = got.evidence[k]
         merged.missing += [m for m in got.missing if m not in merged.missing]
         merged.notes += [n for n in got.notes if n not in merged.notes]
-    return _s138_amount(kind, case, _firm_first(case, _fix_noticees(case, with_typed(
-        _prefer_filtered_rows(base, merged, case, docs, kind)))))
+    return _finish(kind, case, _s138_amount(kind, case, _firm_first(case, _fix_noticees(case, with_typed(
+        _prefer_filtered_rows(base, merged, case, docs, kind))))))
+
+
+def _finish(kind: str, case: dict, found: Found) -> Found:
+    """Every value in the shape its field expects (see normalise.py), with a
+    note for anything changed or dropped. Runs on both the model and the
+    no-key path, so the page never receives a non-date in a date field."""
+    from .normalise import normalise
+    vals, notes = normalise(kind, found.values, case)
+    for k in vals:
+        if k not in found.values and k == "effect_on_receipt":
+            found.evidence.setdefault(k, found.evidence.get("effective_date", "read as the effective date"))
+    found.values = vals
+    found.notes += [n for n in notes if n not in found.notes]
+    return found
 
 
 _PERSONISH = re.compile(r"^\s*(?:mr|mrs|ms|shri|smt|dr|sri)\b\.?\s", re.I)

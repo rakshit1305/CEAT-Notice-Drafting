@@ -26,8 +26,14 @@ class Q:
 
 
 MODES = ["BY SPEED POST",
+         "BY SPEED POST AND EMAIL",
+         "BY REGISTERED POST A.D.",
+         "BY REGISTERED POST A.D. AND EMAIL",
+         "BY REGISTERED POST A.D. AND SPEED POST",
          "THROUGH SPEED POST / EMAIL / WHATSAPP",
          "BY EMAIL", "BY WHATSAPP", "BY COURIER", "BY HAND DELIVERY"]
+# Modes that put the notice in the post, so it needs a full postal address.
+POSTAL_MODES = ("SPEED POST", "REGISTERED POST", "COURIER")
 
 # human labels for every field key the app can hold
 LABELS = {
@@ -84,9 +90,11 @@ LABELS = {
     "discount_by": "Discount valid until",
     "cnd_right": "The right being asserted", "cnd_acts": "The offending acts",
     "cnd_stop": "What must stop", "cnd_undertaking": "Undertaking period",
-    "cnd_first_noticed": "First noticed on",
+    "cnd_first_noticed": "First noticed on", "cnd_cease_by": "Stop within",
     "gen_subject": "Subject line", "gen_facts": "The facts", "gen_demand": "What the Company requires",
     "gen_deadline": "Deadline", "gen_consequences": "Consequences", "gen_title": "Notice title",
+    "price_working": "Working of the revision", "our_ref": "Our reference no.",
+    "enclosures": "Enclosures",
 }
 
 # What each field MEANS. The model used to receive bare keys such as
@@ -164,12 +172,30 @@ FIELD_HELP = {
     "cnd_acts": "cease and desist: what the other side is actually doing that infringes that right",
     "cnd_stop": "cease and desist: each act that must stop",
     "cnd_first_noticed": "cease and desist: the date CEAT first became aware of the infringement",
+    "cnd_cease_by": "cease and desist: the period within which the acts must stop, if shorter than the "
+                    "undertaking period, e.g. '48 (FORTY-EIGHT) hours'",
     "gen_subject": "generic notice: the subject line of the notice",
     "gen_facts": "generic notice: the facts the notice is based on",
     "gen_demand": "generic notice: what the Company requires the other side to do",
     "gen_deadline": "generic notice: the period or date by which it must be done",
     "gen_consequences": "generic notice: what the Company will do if it is not done",
     "gen_title": "generic notice: what this kind of notice is called, e.g. 'Notice of Set-off'",
+    "price_working": "price notice: how the revision was worked out, one step per line — the index "
+                     "or cost driver, its base and current values with their source, the variation, "
+                     "any weightage or threshold the clause applies, and the resulting percentage. "
+                     "Copy the figures exactly; never compute a figure the documents do not give",
+    "our_ref": "CEAT's own reference number for this notice, e.g. CEAT/LEGAL/BP/2026/044 — only if "
+               "the user or a document gives one",
+    "enclosures": "what is enclosed with the notice, e.g. 'Schedule of claims' or 'Copy of the test "
+                  "purchase invoice' — only if the user says something is enclosed",
+    "clause_no": "the clause number only, without the word 'Clause', e.g. '12.1(a)'",
+    "agreement_name": "the agreement's title in title case without a leading 'the', e.g. "
+                      "'Dealership Agreement'",
+    "effective_date": "a calendar date only (YYYY-MM-DD). If termination takes effect on receipt of "
+                      "the notice, leave this out and set effect_on_receipt to 'Yes'",
+    "facts": "termination: what the other party did or failed to do, with the particulars — the "
+             "report or audit relied on (its number and date), the period covered, how many items were "
+             "checked and found wrong, the amount involved, and each category of finding",
 }
 
 TABLE_COLS = {
@@ -255,7 +281,8 @@ _PARTY = [
 ]
 _SEND = [
     Q("mode", "How is it going out?", ["mode"], kind="chips",
-      options=[(m, m.title().replace("Whatsapp", "WhatsApp")) for m in MODES]),
+      options=[(m, m.title().replace("Whatsapp", "WhatsApp").replace("A.D.", "A.D."))
+               for m in MODES]),
     Q("sig", "Who signs it, and are they currently authorised to sign this type?",
       ["signatory_name", "signatory_desig", "authority_confirmed"],
       ph="e.g. Meena Marar, General Manager – Legal — authority confirmed"),
@@ -263,6 +290,11 @@ _SEND = [
     Q("extra", "Anything else I should factor in?", ["extra_notes"],
       ph="e.g. prior reminders sent on specific dates, part payments received, "
          "dealership agreement clause numbers, a shorter demand period"),
+    Q("refencl", "Does the notice carry a reference number, or anything enclosed?",
+      ["our_ref", "enclosures"],
+      hint="Optional. The reference prints above the date; enclosures print as “Encl.:” below "
+           "the signature.",
+      ph="e.g. Ref. CEAT/LEGAL/BP/2026/044; Encl.: Schedule of claims"),
 ]
 _PRIOR = Q("prior", "Has a notice already gone to this party on this matter?",
            ["prior", "prior_date", "prior_ref", "current_instrument"],
@@ -364,7 +396,7 @@ QUESTIONS: dict[str, list[Q]] = {
         # Not _SEND[1:]: that includes "What date should the notice carry?", which
         # for a reply wrote TODAY into notice_date — the field the "Re: Your Notice
         # dated …" line reads — so replies cited the incoming notice as dated today.
-    ] + [_SEND[1], _SEND[3]],
+    ] + [_SEND[1], _SEND[3], _SEND[4]],
 
     "breach": _PARTY + [
         Q("agr", "Which agreement, and which clause has been breached?",
@@ -453,6 +485,14 @@ QUESTIONS: dict[str, list[Q]] = {
           hint="One line per product: SKU | existing price | revised price | % change. If only an "
                "overall percentage has been agreed, state that instead.",
           ph="product / SKU | existing price | revised price | % change"),
+        Q("working", "How was the revision worked out?", ["price_working"], rows=4,
+          hint="Many price-variation clauses make a revision valid only if the notice sets out its "
+               "working. One step per line: the index and its source, base and current values, the "
+               "variation, any weightage or threshold, and the resulting %.",
+          ph="Base price (RSS-4, Kottayam, March 2026): INR 185 per kg\n"
+             "Average for July–August 2026: INR 218 per kg\n"
+             "Variation: 17.84%, above the 10% threshold in Clause 4.1\n"
+             "Revision: 17.84% × 0.35 weightage = 6.2%"),
         Q("eff", "Effective from what date?", ["effective_date"], kind="date"),
         Q("pre", "What happens to orders already placed before that date?", ["pre_orders"],
           ph="e.g. honoured at existing prices provided despatch is taken within 30 days"),
@@ -481,7 +521,11 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="displaying any CEAT fascia, signage or display material\n"
              "using the CEAT trade marks and trade name in any manner\n"
              "holding out as an authorised CEAT dealer"),
-        Q("undertaking", "By when must they stop and send a written undertaking?",
+        Q("ceaseby", "How quickly must they stop?", ["cnd_cease_by"], kind="chips",
+          hint="Counterfeit goods usually call for 48 hours; leave blank for “immediately”.",
+          options=[("48 (FORTY-EIGHT) hours", "48 hours"), ("7 (SEVEN) days", "7 days")]),
+        Q("undertaking", "By when must they complete the rest (recall, deliver up, account) and "
+                         "send a written undertaking?",
           ["cnd_undertaking"], kind="chips",
           options=[("7 (SEVEN) days", "7 days"), ("15 (FIFTEEN) days", "15 days"),
                    ("30 (THIRTY) days", "30 days")]),
@@ -553,6 +597,16 @@ def effective(kind: str, case: dict) -> dict:
     Without this, three cheques each carrying their own return date would still
     read as “bank memo date missing” and block the draft.
     """
+    if kind == "termination":
+        # Termination on receipt needs no separate effective date: the notice
+        # itself fixes the moment. Blocking on a date here forced people to
+        # invent one, which then contradicted "with immediate effect".
+        if (not str(case.get("effective_date") or "").strip()
+                and str(case.get("effect_on_receipt") or "").strip().lower().startswith("y")):
+            out = dict(case)
+            out["effective_date"] = case.get("notice_date") or "on receipt"
+            return out
+        return case
     if kind != "s138":
         return case
     chq = rows(case, "cheques")

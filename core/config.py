@@ -206,7 +206,7 @@ def llm_ready() -> bool:
 
 # --- limits ---------------------------------------------------------------
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "25"))
-MAX_SHEET_ROWS = int(os.getenv("MAX_SHEET_ROWS", "400"))   # rows sent to the model
+MAX_SHEET_ROWS = int(os.getenv("MAX_SHEET_ROWS", "2000"))  # rows sent to the model
 MAX_DOC_CHARS = int(os.getenv("MAX_DOC_CHARS", "24000"))   # text sent to the model
 
 # The marker used wherever a detail is genuinely unknown. Never a guess.

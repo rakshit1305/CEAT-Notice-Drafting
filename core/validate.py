@@ -155,11 +155,11 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     # green whether or not the notice said what they claimed.
     draft_text, draft_blocks, draft_notes = "", [], []
     try:
-        # build() takes (kind, case). The third argument raised TypeError on
-        # every call, the bare except hid it, and draft_text stayed "" — which
-        # made every checklist item that reads the finished notice report FAIL
-        # on notices that were in fact correct.
-        _, draft_blocks = DRAFT.build(kind, case)
+        # build(kind, case, notes) fills `notes` with what the builder had to
+        # decide on the user's behalf, so it reaches the review panel. A failure
+        # here is reported below, never swallowed: a draft_text left "" once made
+        # every checklist item that reads the finished notice report FAIL.
+        _, draft_blocks = DRAFT.build(kind, case, draft_notes)
         draft_text = DRAFT.to_text(kind, case)
     except Exception as exc:                       # never silent again
         draft_notes.append(f"The notice could not be built for checking: "
@@ -481,15 +481,28 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     # Proprietor, M/s Deccan Auto Tyres" with no person named at all.
     if kind != "consumer" and str(case.get("noticee_type", "")).startswith("Individual"):
         nm, fm = str(case.get("noticee_name") or "").strip(), str(case.get("firm_name") or "").strip()
-        firmish = re.search(r"^\s*m/?s\b|\b(?:tyres?|traders?|enterprises?|agenc(?:y|ies)|motors|"
-                            r"automobiles?|& co|company|stores?|sales)\b", nm, re.I)
+        # "M/s" marks a firm; "Ms." / "Ms" is a woman's honorific. The old pattern
+        # (m/?s) matched both, and blocked a proprietor named "Ms. Anu Valsan".
+        personish = re.match(r"^\s*(?:mr|mrs|ms|miss|shri|smt|sri|dr|kumari)\.?\s+\S", nm, re.I) \
+            and not re.match(r"^\s*m/s\b", nm, re.I)
+        firmish = (not personish) and re.search(
+            r"^\s*(?:m/s|messrs)\b|\b(?:tyres?|traders?|enterprises?|agenc(?:y|ies)|motors|"
+            r"automobiles?|& co|company|stores?|sales)\b", nm, re.I)
         if nm and (firmish or (fm and nm.lower() == fm.lower())):
             r.blockers.append(f"“{nm}” is a firm name, but the noticee is marked as a sole proprietor. Name "
                               "the proprietor (the individual) — a proprietorship is not a separate legal "
                               "person, and a notice to the firm alone can be challenged.")
 
+    _postal_address_check(kind, case, r)
+    _answer_sense_check(kind, case, r, add_flag)
+
     # ---- the mandatory checklists of the four non-standard types ----------
     nd0 = parse_date(case.get("notice_date"))
+    for sev, msg in clause_period_checks(kind, case, docs):
+        if sev == "block":
+            r.blockers.append(msg)
+        else:
+            add_flag(sev, msg)
     if kind == "termination":
         ocl = str(case.get("obligation_clause") or "").strip()
         tcl = str(case.get("clause_no") or "").strip()
@@ -853,7 +866,9 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         "consumer": ["copy of the incoming consumer notice", "inspection report, if relied upon"],
     }.get(kind, ["copy of the executed agreement", "copies of the correspondence relied upon"])
     for d in docs:
-        r.annexures.append(f"{d.name}" + ("" if d.kind in ("tables", "text") else " (attached, not read)"))
+        # A picture or scan is read by the vision model when a key is set.
+        read = d.kind in ("tables", "text") or (d.kind == "image" and _llm_ready())
+        r.annexures.append(f"{d.name}" + ("" if read else " (attached, not read)"))
 
     # ---- 7. truncated sources -------------------------------------------
     # A sheet longer than MAX_SHEET_ROWS is cut before the model ever sees it.
@@ -869,6 +884,11 @@ def validate(kind: str, case: dict, docs=None) -> Report:
                 f"part of the file. Raise MAX_SHEET_ROWS, or attach a filtered extract "
                 f"containing only this counterparty's rows."
             )
+        elif getattr(d, "focused", None):
+            kept, total = d.focused
+            add_flag("info", f"{d.name}: the sheet is too long to send whole, so the model was sent "
+                             f"its header and the {kept} of {total} rows that name this counterparty. "
+                             "Check no row of theirs is filed under a different spelling.")
         elif getattr(d, "dropped_chars", 0):
             add_flag("warn", f"{d.name}: the end of this document was not read (over the "
                              f"{MAX_DOC_CHARS}-character limit). Check nothing relied on sits past the cut.")
@@ -919,7 +939,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     try:
         blocks, text = draft_blocks, draft_text
         if not blocks:
-            _, blocks = DRAFT.build(kind, case)          # build() takes two
+            _, blocks = DRAFT.build(kind, case, draft_notes)
             text = DRAFT.to_text(kind, case)
         for n in draft_notes:
             add_flag("crit" if n.startswith("Template drift") else "warn", n)
@@ -963,3 +983,210 @@ def _same_party(a, b) -> bool:
 def _days(a, b):
     da, db = parse_date(a), parse_date(b)
     return (db - da).days if da and db else None
+
+
+
+# --------------------------------------------------------------------------
+# sense checks on what is about to be printed
+# --------------------------------------------------------------------------
+_PIN = re.compile(r"\b\d{3}\s?\d{3}\b")
+
+
+def _postal_address_check(kind: str, case: dict, r) -> None:
+    """A notice sent by post needs an address the post can deliver to.
+
+    Two hosted drafts went out "BY SPEED POST" to a line reading "iLogo.in is,
+    owned by its founder …" and to a street with no city or PIN code.
+    """
+    from .schema import POSTAL_MODES
+    mode = str(case.get("mode") or "BY SPEED POST").upper()
+    if not any(m in mode for m in POSTAL_MODES):
+        return
+    key = "advocate_address" if kind == "consumer" else "noticee_address"
+    addr = " ".join(str(case.get(key) or "").split())
+    if not addr:
+        return                                  # missing_critical reports it
+    who = "the advocate" if kind == "consumer" else "the noticee"
+    if re.search(r"\b(?:is|are|was|were|owned|founder|operates|runs)\b", addr, re.I) and not _PIN.search(addr):
+        r.blockers.append(f"The address for {who} reads as a sentence (“{addr[:70]}”), not a postal "
+                          f"address, but the notice goes {mode.title()}. Give the full postal address "
+                          "with city and PIN code, or change the mode to email.")
+    elif not _PIN.search(addr):
+        r.blockers.append(f"The address for {who} (“{addr[:70]}”) has no PIN code, but the notice "
+                          f"goes {mode.title()}. Add the city and PIN code — a postal notice that "
+                          "cannot be delivered is not served.")
+
+
+# Answers that are a comment to the drafter, a refusal or an instruction to the
+# tool — not words that can stand in a signed notice. Every one of these was
+# printed in a hosted draft: "constrained to Not appropriate", "within
+# immediate", "You may please refer the notice attached and draft a notice in
+# that manner".
+_NOT_TEXT = re.compile(
+    r"^\s*(?:n/?a|na|nil|none|no|not\s+(?:appropriate|applicable|required|known|sure)|"
+    r"same\s+as\s+above|as\s+above|have\s+mentioned\s+above|mentioned\s+above|see\s+above|"
+    r"refer\b|see\s+attached|as\s+per\s+attached|tbd|to\s+be\s+decided|\?+|-+|immediate)\s*\.?\s*$",
+    re.I)
+_INSTRUCTION = re.compile(
+    r"\b(?:please\s+(?:draft|refer|prepare|make|use)|kindly\s+(?:draft|refer|prepare)|"
+    r"draft\s+(?:a|the)\s+notice|you\s+may\s+(?:please\s+)?(?:refer|draft|use)|"
+    r"in\s+that\s+manner|refer\s+(?:to\s+)?the\s+(?:notice|document|file)\s+attached|"
+    r"as\s+discussed|ignore\s+this|for\s+your\s+reference)\b", re.I)
+
+# Fields whose text is printed inside the notice.
+_PRINTED = ("background", "relationship", "business", "obligation", "breach_facts", "facts",
+            "consequences", "wind_down", "subject_of", "cure_period", "notice_period", "fm_event",
+            "affected", "impact", "mitigation", "relief", "reason", "pre_orders", "renewal_term",
+            "revised_terms", "cnd_right", "cnd_acts", "cnd_stop", "cnd_undertaking", "goodwill",
+            "gen_subject", "gen_facts", "gen_demand", "gen_deadline", "gen_consequences",
+            "part_payment", "inspection", "warranty_note", "fm_continue")
+
+
+def _answer_sense_check(kind: str, case: dict, r, add_flag) -> None:
+    for k in _PRINTED:
+        v = case.get(k)
+        if not isinstance(v, str) or not v.strip():
+            continue
+        lbl = label(k)
+        if _NOT_TEXT.match(v):
+            r.blockers.append(f"‘{lbl}’ reads “{v.strip()[:40]}”. That is a comment, not notice "
+                              "text, and it would be printed as it stands (e.g. “constrained to "
+                              "Not appropriate”). Answer it properly, or clear it if it does not "
+                              "apply.")
+        elif _INSTRUCTION.search(v):
+            m = _INSTRUCTION.search(v)
+            r.blockers.append(f"‘{lbl}’ contains an instruction to the console (“…{m.group(0)}…”). "
+                              "It would be printed in the notice to the other side. Put only the "
+                              "facts or wording that belong in the notice here.")
+
+
+# --------------------------------------------------------------------------
+# the clause's own period, read from the agreement itself
+# --------------------------------------------------------------------------
+_NUM_WORD = {"seven": 7, "ten": 10, "fifteen": 15, "thirty": 30, "sixty": 60, "ninety": 90,
+             "forty five": 45, "forty-five": 45, "twenty one": 21, "twenty-one": 21, "fourteen": 14,
+             "five": 5, "three": 3, "two": 2, "one": 1, "twenty": 20, "forty eight": 48}
+
+
+def _clause_text(docs, clause_no: str) -> str:
+    """The text of the clause and its sub-clauses as it appears in an attached
+    agreement — '14' gives 14, 14.1, 14.2 …; '4.3' gives 4.3."""
+    c = str(clause_no or "").strip()
+    m = re.match(r"(\d+(?:\.\d+)*)", c)
+    if not m or not docs:
+        return ""
+    num = m.group(1)
+    out = []
+    for d in docs:
+        txt = getattr(d, "text", "") or ""
+        if not txt:
+            continue
+        for line in txt.splitlines():
+            t = line.strip()
+            if re.match(rf"^(?:clause\s+)?{re.escape(num)}(?:\.\d+)*\b[\s.)]", t, re.I):
+                out.append(t)
+    return "\n".join(out)
+
+
+def _days_in(text: str) -> list[tuple[int, str]]:
+    """(days, the sentence) for every 'within/not less than N days' in text."""
+    found = []
+    for sent in re.split(r"(?<=[.;])\s+", text):
+        for m in re.finditer(r"(?:within|not\s+less\s+than|at\s+least|no\s+later\s+than)\s+"
+                             r"(?:(\d{1,3})|([a-z -]+?))\s*(?:\(([^)]*)\)\s*)?days?", sent, re.I):
+            n = m.group(1)
+            if n is None:
+                n = _NUM_WORD.get(" ".join((m.group(2) or "").lower().split()))
+            if n:
+                found.append((int(n), sent.strip()))
+    return found
+
+
+def clause_periods(docs, clause_no: str) -> list[tuple[int, str]]:
+    return _days_in(_clause_text(docs, clause_no))
+
+
+def clause_period_checks(kind: str, case: dict, docs) -> list[tuple[str, str]]:
+    """Dates checked against the period the clause relied on actually sets.
+
+    The generic warnings ("VERIFY the notice period") stay; this adds the
+    check itself whenever the agreement is attached and the clause can be found
+    in it: force majeure notice within N days of the event, a price revision
+    with at least N days' notice and the working the clause asks for.
+    """
+    out: list[tuple[str, str]] = []
+    nd = parse_date(case.get("notice_date"))
+    cl = str(case.get("clause_no") or "").strip()
+    if not (docs and cl and nd):
+        return out
+    periods = clause_periods(docs, cl)
+    text = _clause_text(docs, cl)
+    if kind == "fm":
+        ev = parse_date(case.get("fm_date"))
+        notice_periods = [(n, s) for n, s in periods if re.search(r"notice", s, re.I)]
+        if ev and notice_periods:
+            n, sent = notice_periods[0]
+            gap = (nd - ev).days
+            if gap > n:
+                out.append(("block", f"Clause {cl} requires notice within {n} days of the event "
+                                     f"(“{sent[:120]}”). The event began {fmt_date(ev)} and this notice "
+                                     f"is dated {fmt_date(nd)} — {gap} days. Notice given late may lose "
+                                     "the force majeure protection: take legal advice before sending."))
+            else:
+                out.append(("info", f"Clause {cl} requires notice within {n} days of the event; this "
+                                     f"notice is {gap} day(s) after it, which is within time."))
+            asks = [w for w in ("nature", "date of its commencement", "obligations affected",
+                                "likely duration", "mitigat") if re.search(w, sent, re.I)]
+            if asks:
+                miss = []
+                if "nature" in asks and not str(case.get("fm_event") or "").strip():
+                    miss.append("the nature of the event")
+                if "obligations affected" in asks and not str(case.get("affected") or "").strip():
+                    miss.append("the obligations affected")
+                if "likely duration" in asks and not str(case.get("impact") or "").strip():
+                    miss.append("the likely duration")
+                if "mitigat" in asks and not str(case.get("mitigation") or "").strip():
+                    miss.append("the mitigation steps")
+                if miss:
+                    out.append(("block", f"Clause {cl} says the notice must state "
+                                         + ", ".join(miss) + ". Give them, or the notice may not "
+                                         "be a valid notice under the clause."))
+    if kind == "price":
+        eff = parse_date(case.get("effective_date"))
+        notice_periods = [(n, s) for n, s in periods if re.search(r"notice", s, re.I)]
+        if eff and notice_periods:
+            n, sent = notice_periods[0]
+            if (eff - nd).days < n:
+                out.append(("block", f"Clause {cl} requires not less than {n} days' notice of a price "
+                                     f"revision (“{sent[:120]}”). Only {(eff - nd).days} day(s) separate "
+                                     f"this notice ({fmt_date(nd)}) from the effective date "
+                                     f"({fmt_date(eff)}). Move the effective date."))
+        if re.search(r"\bworking\b", text, re.I) and not (
+                str(case.get("price_working") or "").strip()):
+            out.append(("block", f"Clause {cl} makes the revision take effect only on a notice that "
+                                 "states the working of the revision. Give the working (the index, "
+                                 "base and current values, the variation and the resulting "
+                                 "percentage) so the notice can set it out."))
+        if re.search(r"attention\s+of\s+its\s+(\w+)", text, re.I) and not str(case.get("attn_name") or "").strip():
+            who = re.search(r"attention\s+of\s+its\s+(\w+)", text, re.I).group(1)
+            out.append(("crit", f"The agreement's notice clause asks for notices to be marked for the "
+                                f"attention of the other party's {who}. Give the name for the "
+                                "“Kind Attn.” line."))
+    if kind in ("termination", "breach"):
+        for n, sent in periods:
+            if re.search(r"cure|remedy|rectif", sent, re.I):
+                cp = str(case.get("cure_period") or "")
+                m = re.search(r"(\d{1,3})", cp)
+                if kind == "breach" and m and int(m.group(1)) < n:
+                    out.append(("block", f"Clause {cl} gives {n} days to cure (“{sent[:110]}”), but the "
+                                         f"notice allows only {cp}. Allow at least the contractual period."))
+                break
+    return out
+
+
+def _llm_ready() -> bool:
+    try:
+        from .analyse import llm_ready
+        return bool(llm_ready())
+    except Exception:
+        return False

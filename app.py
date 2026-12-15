@@ -28,7 +28,9 @@ from core import admin_page as ADMIN
 from core import auth as AUTH
 from core import config as CFG
 from core import db as DB
+from core import detect as DETECT
 from core import draft as DRAFT
+from core import extract as EXTRACT
 from core import models as MODELS
 from core import offices as OFF
 from core import skill_loader as SK
@@ -36,10 +38,11 @@ from core import store as STORE
 from core.analyse import analyse
 from core.config import MAX_UPLOAD_MB
 from core.extract import extract
-from core.schema import (CRITICAL, LABELS, TABLE_COLS, TYPES, is_filled, label, questions)
-from core.uikit import fit
+from core.schema import (CRITICAL, DATE_COLS, LABELS, TABLE_COLS, TYPES, is_filled, label,
+                         questions)
+from core.uikit import clean_rows, fit
 from core.validate import missing_critical, missing_optional, validate
-from core.words import fmt_amount, fmt_date
+from core.words import fmt_amount, fmt_date, parse_date, to_float
 
 st.set_page_config(page_title="CEAT Notice Drafting Console",
                    page_icon="⚖️", layout="wide",
@@ -315,7 +318,7 @@ def default_case(kind: str) -> dict:
     # These are seeded conveniences, not answers. Without this marker they read
     # as "already filled" and the date you actually picked, or the mode you
     # actually chose, could never overwrite them.
-    c["_defaults"] = ["notice_date", "mode", "signatory_name", "signatory_desig"]
+    c["_defaults"] = ["notice_date", "mode", "signatory_name", "signatory_desig", "authority_confirmed"]
     if kind == "recovery":
         c["interest"] = "8"
     if kind == "consumer":
@@ -344,6 +347,8 @@ def boot():
     ss.setdefault("docbytes", {})           # digest -> (bytes, question id), until stored
     ss.setdefault("hist_files", {})         # notices.id -> its stored text and .docx
     ss.setdefault("view", "console")        # console | admin
+    ss.setdefault("filled", {})             # kind -> what the last reading filled, and from where
+    ss.setdefault("upver", {})              # kind -> int, empties the uploader after a removal
     for k in TYPES:
         ss.case.setdefault(k, default_case(k))
         ss.docs.setdefault(k, {})
@@ -372,6 +377,29 @@ def _forget_widgets():
 
 
 _forget_widgets()
+
+
+def _apply_pending():
+    """Changes asked for by something drawn lower down the last run.
+
+    The notice-type radio and the question filter are drawn near the top of
+    the page, and a keyed widget keeps its own value: setting `kind` from a
+    button further down (History → Restore, the Generic type switch) was
+    simply undone by the radio on the next run, which still held the old
+    type. Whoever wants the type or the filter changed leaves it here, and it
+    is applied before either widget exists.
+    """
+    ss = st.session_state
+    nk = ss.pop("_kind_next", None)
+    if nk in TYPES:
+        ss.kind = nk
+        ss.pop("kind_radio", None)       # rebuilt from `kind` when it is drawn
+    qf = ss.pop("_qfilter_next", None)
+    if qf:
+        ss["qfilter"] = qf
+
+
+_apply_pending()
 
 
 def _gate():
@@ -574,6 +602,7 @@ def restore_notice(notice_id: int) -> bool:
     if cur and cur != own:
         STORE.close_matter(cur)                    # parked, not lost
     ss.kind = kind
+    ss["_kind_next"] = kind                      # the type radio follows on the next run
     ss.case[kind] = case
     ss.matter_id[kind] = own
     ss.docs[kind] = STORE.load_documents(own)
@@ -581,6 +610,8 @@ def restore_notice(notice_id: int) -> bool:
     ss.saved_sig[kind] = ""
     ss.drafted[kind] = False
     ss.report.pop(kind, None)
+    ss.filled.pop(kind, None)
+    ss.upver[kind] = ss.upver.get(kind, 0) + 1
     ss["_reset_widgets"] = kind
     return True
 
@@ -855,6 +886,10 @@ with st.sidebar:
         st.session_state.docs[KIND] = {}
         st.session_state.drafted[KIND] = False
         st.session_state.report.pop(KIND, None)
+        st.session_state.filled.pop(KIND, None)
+        # The uploader still holds the files it was given, and would hand them
+        # straight back on the next run; a new key gives an empty one.
+        st.session_state.upver[KIND] = st.session_state.upver.get(KIND, 0) + 1
         st.session_state["_reset_widgets"] = KIND
         st.rerun()
     if USER:
@@ -867,30 +902,235 @@ with st.sidebar:
 
 
 # ------------------------------------------------------------- widgets ----
-def uploader(q):
-    up = st.file_uploader(
-        "Alternative: attach the supporting document",
-        type=["csv", "xlsx", "xls", "xlsm", "pdf", "docx", "txt",
-              "jpg", "jpeg", "png", "webp"],
-        accept_multiple_files=True,
-        key=f"up_{KIND}_{q.id}",
-        label_visibility="collapsed",
-        help="Excel · CSV · PDF · Word · JPG · PNG. Read when you press the analyse button.",
-    )
-    for f in up or []:
+# How stored values are shown. The case holds whatever the reader or the model
+# produced — a date may be ISO, DD.MM.YYYY or a phrase like "on receipt of this
+# notice"; a yes/no may be a Python bool or the word. Nothing below may assume
+# the tidy form: a stray phrase in a date field used to take the whole page down.
+_ISO = _re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_DATE_KEYS = {"confirm_by", "discount_by", "cnd_first_noticed"}
+_AMOUNT_KEYS = {"amount", "dues", "principal", "tax", "part_paid", "deposit_held", "discount_amt"}
+_MONEY = _re.compile(r"^\s*(?:INR|Rs\.?|₹)?\s*[\d,]+(?:\.\d+)?\s*(?:/-)?\s*$", _re.I)
+_YES = {"true", "yes", "y", "1", "confirmed", "authorised", "authorized"}
+
+
+def _as_date(v) -> dt.date | None:
+    """A stored value as a date, or None when it is not one. Never raises."""
+    try:
+        return parse_date(v)
+    except Exception:
+        return None
+
+
+def _truthy(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v or "").strip().lower() in _YES
+
+
+def _dmy(text: str) -> str:
+    """Every ISO date inside a piece of text, as DD.MM.YYYY."""
+    return _ISO.sub(lambda m: f"{m[3]}.{m[2]}.{m[1]}", str(text))
+
+
+def _is_date_key(k: str) -> bool:
+    return k.endswith("_date") or k in _DATE_KEYS
+
+
+def _show(k: str, v) -> str:
+    """One field's value as a person should read it: Yes/No rather than
+    True/False, dates as DD.MM.YYYY, amounts as INR in Indian grouping."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "Yes" if v else "No"
+    if isinstance(v, list):
+        return f"{len(v)} row{'' if len(v) == 1 else 's'}"
+    if isinstance(v, dict):
+        return "; ".join(f"{a}: {_show(a, b)}" for a, b in v.items())
+    s = str(v).strip()
+    if s.lower() in ("true", "false"):
+        return "Yes" if s.lower() == "true" else "No"
+    if _is_date_key(k):
+        d = _as_date(s)
+        if d:
+            return d.strftime("%d.%m.%Y")
+    if k in _AMOUNT_KEYS and _MONEY.match(s) and to_float(s) is not None:
+        return "INR " + fmt_amount(s)
+    return _dmy(s)
+
+
+def _table_preview(v) -> str:
+    """A table field in one line: its first column, row by row."""
+    if not isinstance(v, list):
+        return _show("", v)
+    heads = []
+    for r in v[:4]:
+        if isinstance(r, dict):
+            first = next((str(x).strip() for x in r.values() if str(x or "").strip()), "")
+            heads.append(_dmy(first))
+    more = f" and {len(v) - 4} more" if len(v) > 4 else ""
+    return f"{_show('', v)}" + (f" ({', '.join(h for h in heads if h)}{more})" if heads else "")
+
+
+def _short(s: str, n: int = 90) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[:n - 1].rstrip() + "…"
+
+
+def _visible_in(box: str, k: str, v) -> bool:
+    """Whether the value is already readable in what was typed in the box."""
+    flat = " ".join(str(box or "").lower().split())
+    if not flat:
+        return False
+    if isinstance(v, (bool, list, dict)):
+        return False
+    s = " ".join(str(v).lower().split())
+    forms = {s, fmt_date(v).lower() if _as_date(v) else "",
+             fmt_amount(v) if k in _AMOUNT_KEYS and _MONEY.match(str(v)) else ""}
+    return any(f and f in flat for f in forms)
+
+
+def _soft(k: str) -> bool:
+    """A seeded default (today's date, the house-style signatory) — not an answer."""
+    return k in (CASE.get("_defaults") or [])
+
+
+def _unsoft(k: str):
+    if _soft(k):
+        CASE["_defaults"] = [x for x in CASE.get("_defaults", []) if x != k]
+
+
+# ------------------------------------------------------------ documents ----
+_UPLOAD_TYPES = list(getattr(EXTRACT, "UPLOAD_EXT", None)
+                     or ["csv", "xlsx", "xls", "xlsm", "pdf", "docx", "txt",
+                         "jpg", "jpeg", "png", "webp"])
+
+
+def _read_file(name: str, data: bytes) -> list:
+    """The file, plus anything that travelled inside it (an Outlook message's
+    attachments), each as a Doc. Parsed once per file and cached."""
+    k = _key(data)
+    got = st.session_state.parsed.get(k)
+    if got is None:
+        many = getattr(EXTRACT, "extract_many", None)
+        got = many(name, data) if many else [extract(name, data)]
+        st.session_state.parsed[k] = got
+    return got if isinstance(got, list) else [got]
+
+
+def take_uploads(files):
+    for f in files or []:
         if f.size > MAX_UPLOAD_MB * 1024 * 1024:
             st.error(f"{f.name} is over {MAX_UPLOAD_MB} MB.")
             continue
         data = f.getvalue()
-        doc = st.session_state.parsed.get(_key(data))
-        if doc is None:
-            doc = extract(f.name, data)
-            st.session_state.parsed[_key(data)] = doc
-        if doc.digest not in DOCS:
+        docs = _read_file(f.name, data)
+        inner = {_key(b): b for _, b in (getattr(docs[0], "attachments", None) or []) if b}
+        for doc in docs:
+            if doc.digest in DOCS:
+                continue
             DOCS[doc.digest] = doc
             if USER:                               # the file itself, until it is stored
-                st.session_state.docbytes[doc.digest] = (data, q.id)
+                st.session_state.docbytes[doc.digest] = (
+                    data if doc is docs[0] else inner.get(doc.digest), None)
             touch()
+
+
+def _drop_doc(dg: str):
+    DOCS.pop(dg, None)
+    st.session_state.upver[KIND] = st.session_state.upver.get(KIND, 0) + 1
+    touch()
+
+
+def documents_box():
+    """One place, at the top, for everything the notice relies on."""
+    ss = st.session_state
+    with st.container(border=True, key=f"glass_docs_{KIND}"):
+        st.markdown('<div class="q-ask">Documents</div>', unsafe_allow_html=True)
+        need = DETECT.USUAL_DOCS.get(KIND) or []
+        if need:
+            st.markdown('<div class="q-hint">Usually needed for this notice: '
+                        + _h.escape(" · ".join(need)) + '.</div>', unsafe_allow_html=True)
+        up = st.file_uploader(
+            "Attach the documents", type=_UPLOAD_TYPES, accept_multiple_files=True,
+            key=f"up_{KIND}_all_{ss.upver.get(KIND, 0)}", label_visibility="collapsed",
+            help="Excel · CSV · PDF · Word · Outlook mail · JPG · PNG. Attach everything at once — "
+                 "they are read together, not one at a time.")
+        take_uploads(up)
+
+        for dg, d in list(DOCS.items()):
+            c1, c2 = st.columns([5, 1])
+            icon = {"tables": "📊", "text": "📄", "image": "🖼️", "error": "⚠️"}.get(d.kind, "📄")
+            c1.markdown(f"{icon} `{d.name}`" + (f" — {d.note}" if d.note else ""))
+            c2.button("remove", key=f"rm_{KIND}_{dg}", on_click=_drop_doc, args=(dg,))
+        if DOCS:
+            st.caption("Every file listed is carried into the annexure list.")
+
+        read = st.button("Read the documents and fill in the questions",
+                         key=f"prefill_{KIND}", disabled=not DOCS, **fit("button"))
+        st.caption("Fills only the questions you have not answered — nothing you typed is "
+                   "replaced — then shows you just what is still open. Nothing is drafted yet."
+                   if DOCS else "Attach the documents first; the questions below are filled "
+                                "from them.")
+
+        F = ss.filled.get(KIND)
+        if F:
+            fresh = ss.get("_fresh_fill") == KIND
+            n = len(F["applied"])
+            head = (f"Filled from the documents — {n} field{'' if n == 1 else 's'}" if n
+                    else "Read the documents — nothing new to fill in")
+            with st.expander(head, expanded=fresh):
+                for k in F["applied"]:
+                    src = _dmy(F["evidence"].get(k) or "from the attachments")
+                    st.markdown(f"**{_h.escape(label(k))}** "
+                                f"<span class='ev'>← {_h.escape(_short(src, 120))}</span>",
+                                unsafe_allow_html=True)
+                for note in F.get("notes") or []:
+                    st.caption(_dmy(note))
+    return read
+
+
+# ------------------------------------------------------- the questions ----
+DESIGS = list(dict.fromkeys(x for x in (SK.signatory_default()[1], "Sr. Manager – Legal",
+                                         "Authorised Signatory") if x))
+OTHER = "Other…"
+
+
+def ask_signatory(wk: str):
+    """Name, designation as a pick-list, and authority as a real yes/no."""
+    name_was = str(CASE.get("signatory_name") or "")
+    name = st.text_input("Name", value=name_was, key=f"{wk}_name",
+                         placeholder="e.g. Meena Marar")
+    if name != name_was:
+        CASE["signatory_name"] = name
+        _unsoft("signatory_name")
+        touch()
+
+    cur = str(CASE.get("signatory_desig") or "")
+    opts = DESIGS + [OTHER]
+    idx = opts.index(cur) if cur in DESIGS else (len(opts) - 1 if cur else None)
+    pick = st.radio("Designation", opts, index=idx, key=f"{wk}_desig", horizontal=True)
+    if pick == OTHER:
+        new = st.text_input("Designation", value="" if cur in DESIGS else cur,
+                            key=f"{wk}_desig_other", label_visibility="collapsed",
+                            placeholder="Type the designation, e.g. Head – Legal")
+    else:
+        new = pick or ""
+    if pick is not None and new != cur:
+        CASE["signatory_desig"] = new
+        _unsoft("signatory_desig")
+        touch()
+
+    v = CASE.get("authority_confirmed")
+    if v is not None and not isinstance(v, bool):
+        CASE["authority_confirmed"] = _truthy(v)       # "Yes", "true" → a real yes/no
+    ok = _truthy(v)
+    got = st.checkbox(f"Yes — {name.strip() or 'the signatory'} is currently authorised to sign "
+                      "this type of notice", value=ok, key=f"{wk}_auth")
+    if got != ok:
+        CASE["authority_confirmed"] = got
+        _unsoft("authority_confirmed")       # ticked or unticked by hand: an answer now
+        touch()
 
 
 def ask(row):
@@ -899,43 +1139,63 @@ def ask(row):
                 unsafe_allow_html=True)
     if q.hint:
         st.markdown(f'<div class="q-hint">{_h.escape(q.hint)}</div>', unsafe_allow_html=True)
-    if q.attach:
-        uploader(q)
 
     wk = f"w_{KIND}_{q.id}"
+    f0 = q.fills[0]
 
-    if q.kind in ("choice", "chips"):
+    if q.id == "sig" and set(q.fills) >= {"signatory_name", "signatory_desig",
+                                           "authority_confirmed"}:
+        ask_signatory(wk)
+
+    elif q.kind in ("choice", "chips"):
         vals = [o[0] for o in q.options]
-        cur = CASE.get(q.fills[0])
-        idx = vals.index(cur) if cur in vals else None
+        cur = CASE.get(f0)
+        cur_s = None if cur in (None, "") else str(cur)
+        idx = vals.index(cur_s) if cur_s in vals else None
         # Analysis may have supplied this after the widget first rendered empty.
         # Seeding the key *before* the widget is built is the one safe moment.
-        if cur in vals and st.session_state.get(wk) is None:
-            st.session_state[wk] = cur
-        picked = st.radio("", vals, index=idx, key=wk, horizontal=True,
-                          format_func=lambda v: next(o[1] for o in q.options if o[0] == v),
+        if cur_s in vals and st.session_state.get(wk) is None:
+            st.session_state[wk] = cur_s
+            idx = None
+        picked = st.radio("Answer", vals, index=idx, key=wk, horizontal=True,
+                          format_func=lambda v: next((o[1] for o in q.options if o[0] == v), v),
                           label_visibility="collapsed")
         # An unselected radio reports None. Writing that back would erase a value
         # analysis had just supplied, and silently un-draft the notice.
-        if picked is not None and picked != CASE.get(q.fills[0]):
-            CASE[q.fills[0]] = picked
+        if picked is not None and picked != cur_s:
+            CASE[f0] = picked
+            _unsoft(f0)                   # a choice made is an answer, not a default
             touch()
 
     elif q.kind == "date":
-        cur = CASE.get(q.fills[0])
-        d = dt.date.fromisoformat(cur) if cur else None
-        got = st.date_input("", value=d, key=wk, format="DD.MM.YYYY",
+        cur = CASE.get(f0)
+        d = _as_date(cur)
+        got = st.date_input("Date", value=d, key=wk, format="DD.MM.YYYY",
                             label_visibility="collapsed")
-        if got and got.isoformat() != CASE.get(q.fills[0]):
-            CASE[q.fills[0]] = got.isoformat()
+        if cur not in (None, "") and d is None:
+            # Text where a date belongs — the reader copied "on receipt of this
+            # notice" into the effective date. It is kept, and shown, but the
+            # widget stays empty until a date is picked.
+            st.markdown(f"<div class='ev'>Read from the documents: “{_h.escape(_short(cur))}” — "
+                        f"pick a date or leave blank</div>", unsafe_allow_html=True)
+        # Compared as dates, not strings: a stored 11.12.2026 is the same day
+        # as the widget's 2026-12-11, and rewriting it would un-draft the notice.
+        if isinstance(got, dt.date) and got != d:
+            CASE[f0] = got.isoformat()
+            _unsoft(f0)
             touch()
 
     elif q.kind == "table":
-        cols = TABLE_COLS[q.table]
-        rows = CASE.get(q.table) or []
         import pandas as pd
-        df = pd.DataFrame(rows if rows else [{c[0]: "" for c in cols}])
-        df = df.reindex(columns=[c[0] for c in cols], fill_value="")
+        cols = TABLE_COLS[q.table]
+        names = [c[0] for c in cols]
+        held = clean_rows(CASE.get(q.table) if isinstance(CASE.get(q.table), list) else [], names)
+        for r in held:                             # one date format on screen
+            for c in names:
+                if c in DATE_COLS or c == "due":
+                    r[c] = _dmy(r[c])
+        held = [r for r in held if any(str(x).strip() for x in r.values())]
+        df = pd.DataFrame(held or [{c: "" for c in names}]).reindex(columns=names, fill_value="")
         # When analysis replaces the rows, the editor must be rebuilt rather than
         # replay its old edits onto different data.
         wk = f"{wk}_v{st.session_state.tver.get(f'{KIND}:{q.table}', 0)}"
@@ -943,46 +1203,232 @@ def ask(row):
                                 use_container_width=True, hide_index=True,
                                 column_config={c[0]: st.column_config.TextColumn(c[1])
                                                for c in cols})
-        new = [r for r in edited.fillna("").to_dict("records")
-               if any(str(v).strip() for v in r.values())]
-        if new != rows:
+        new = [{c: ("" if r.get(c) is None else str(r.get(c))) for c in names}
+               for r in edited.fillna("").to_dict("records")]
+        new = [r for r in new if any(v.strip() for v in r.values())]
+        # Only a real edit is written back: the rows as shown are tidied for
+        # reading, and writing that tidying back would un-draft the notice.
+        if new != held:
             CASE[q.table] = new
             touch()
 
     elif q.kind == "text":
-        got = st.text_input("", value=CASE.get(q.fills[0], "") or "", key=wk,
-                            placeholder=q.ph, label_visibility="collapsed")
-        if got != (CASE.get(q.fills[0]) or ""):
-            CASE[q.fills[0]] = got
+        cur = CASE.get(f0)
+        shown = "" if cur is None else (cur if isinstance(cur, str) else _show(f0, cur))
+        got = st.text_input("Answer", value=shown, key=wk, placeholder=q.ph,
+                            label_visibility="collapsed")
+        if got != shown:
+            CASE[f0] = got
             touch()
 
     else:
         raw_key = f"_raw_{q.id}"
-        got = st.text_area("", value=CASE.get(raw_key, "") or "", key=wk, height=q.rows * 34,
+        single = len(q.fills) == 1 and f0 not in TABLE_COLS
+        shown = str(CASE.get(raw_key) or "")
+        # A one-answer box shows the answer itself, wherever it came from, so a
+        # value read from a document is in the box rather than echoed under it.
+        if single and not shown.strip() and is_filled(CASE, f0):
+            v = CASE[f0]
+            shown = v if isinstance(v, str) else _show(f0, v)
+        got = st.text_area("Answer", value=shown, key=wk, height=q.rows * 34,
                            placeholder=q.ph, label_visibility="collapsed")
-        if got != (CASE.get(raw_key) or ""):
+        if got != shown:
             CASE[raw_key] = got
             # A single-fill box writes straight through — unless the field is a
             # table, in which case the text is only raw material for analysis.
-            if len(q.fills) == 1 and q.fills[0] not in TABLE_COLS:
-                CASE[q.fills[0]] = got
+            if single:
+                CASE[f0] = got
             touch()
 
-    bits = []
-    for k in [k for k in row["keys"] if is_filled(CASE, k)]:
-        v = CASE[k]
-        if isinstance(v, list):
-            bits.append(f"{label(k)}: {len(v)} rows")
-        else:
-            s = str(v)
-            if k.endswith("_date") or k in ("notice_date", "reply_date"):
-                s = fmt_date(v)
-            elif k in ("amount", "dues", "principal", "tax"):
-                s = "INR " + fmt_amount(v)
-            bits.append(f"{label(k)}: {s[:44]}")
-    if bits:
-        st.markdown(f'<div class="ev">held · {_h.escape("  ·  ".join(bits))}</div>',
-                    unsafe_allow_html=True)
+        if not single:
+            # Answers this question holds that the box does not show — said
+            # once, plainly. Seeded defaults (today's date, the house-style
+            # signatory) are not news and are left out.
+            read_keys = set(CASE.get("_from_docs") or [])
+            bits: dict[bool, list[str]] = {True: [], False: []}
+            for k in row["keys"]:
+                if not is_filled(CASE, k) or _soft(k):
+                    continue
+                v = CASE[k]
+                if _visible_in(got, k, v):
+                    continue
+                s = _table_preview(v) if isinstance(v, list) else _show(k, v)
+                bits[k in read_keys].append(f"{label(k)}: {_short(s, 80)}")
+            for from_docs, head in ((True, "Read from the documents"), (False, "Already filled in")):
+                if bits[from_docs]:
+                    st.markdown(f"<div class='ev'>{head}: "
+                                f"{_h.escape(' · '.join(bits[from_docs]))}</div>",
+                                unsafe_allow_html=True)
+
+
+def narrative_box():
+    """Optional: what the documents do not show. Read with them, by either button."""
+    with st.container(border=True, key=f"glass_story_{KIND}"):
+        st.markdown('<div class="q-ask">Instructions or facts the documents don\'t show '
+                    '<span style="font-weight:400;color:var(--faint);font-size:.85rem">'
+                    '— optional</span></div>', unsafe_allow_html=True)
+        st.markdown('<div class="q-hint">Anything the console should know that is not in the '
+                    'attachments — background, what to demand, how to treat a point. It is read '
+                    'together with the documents, and the questions above are filled from it.'
+                    '</div>', unsafe_allow_html=True)
+        was = str(CASE.get("_narrative") or "")
+        story = st.text_area("Instructions", value=was, key=f"w_{KIND}_narrative", height=120,
+                             label_visibility="collapsed",
+                             placeholder="e.g. The dealer has asked for 30 days to pay. Demand only "
+                                         "the balance after the INR 50,000 received on "
+                                         "25.06.2026, and do not mention the earlier notice.")
+        if story != was:
+            CASE["_narrative"] = story
+            touch()
+
+
+# ------------------------------------------------------------ reading ----
+def read_into_case(kind: str) -> dict:
+    """Read everything attached and typed for `kind`, and put what was found
+    into the questions still open.
+
+    Shared by both buttons. Never overwrites an answer the person gave; only a
+    seeded default (today's date, the house-style signatory) may be replaced.
+    """
+    ss = st.session_state
+    case, docs = ss.case[kind], ss.docs[kind]
+    found = analyse(kind, case, list(docs.values()))
+    applied, evidence = [], {}
+    for k, v in (found.values or {}).items():
+        if k not in LABELS and k not in TABLE_COLS:
+            continue
+        soft = k in (case.get("_defaults") or [])
+        # A value that only came from a document gives way to what the person
+        # has since typed into the question box themselves.
+        typed_now = any(t in str(found.evidence.get(k) or "") for t in ("what you typed",))
+        from_doc = k in (case.get("_from_docs") or [])
+        if is_filled(case, k) and not soft and not (from_doc and typed_now):
+            continue                          # never overwrite the user
+        if v in (None, "", [], {}):
+            continue
+        if from_doc and typed_now:
+            case["_from_docs"] = [x for x in case.get("_from_docs", []) if x != k]
+        if k == "authority_confirmed":
+            v = _truthy(v)
+        case[k] = v
+        if soft:
+            case["_defaults"] = [x for x in case.get("_defaults", []) if x != k]
+        applied.append(k)
+        evidence[k] = found.evidence.get(k, "")
+        if k in TABLE_COLS:
+            tk = f"{kind}:{k}"
+            ss.tver[tk] = ss.tver.get(tk, 0) + 1
+    if applied:
+        # Remembered with the matter, so the questions can say which answers
+        # the documents supplied — and not claim it for what was only typed.
+        typed = ("what you typed", "the account you gave")
+        docs_gave = {k for k in applied if not any(t in str(evidence.get(k) or "") for t in typed)}
+        case["_from_docs"] = sorted(set(case.get("_from_docs") or []) | docs_gave)
+        # The notes box is drawn below this point, so a note typed just before
+        # the button was pressed is taken now, before the widgets are rebuilt.
+        nk = f"w_{kind}_notes"
+        if isinstance(ss.get(nk), str):
+            case["_notes"] = ss[nk]
+    ss.filled[kind] = dict(applied=applied, evidence=evidence, notes=list(found.notes or []),
+                           used_model=found.used_model)
+    if applied:
+        # Every question widget still holds what it showed before the reading;
+        # left alone, it would write that straight back over what was just
+        # found. They are rebuilt from the case on the next run.
+        ss["_reset_widgets"] = kind
+    return ss.filled[kind]
+
+
+# ------------------------------------------------------ type detection ----
+_CARRY = ["noticee_type", "noticee_name", "noticee_address", "firm_name", "directors",
+          "attn_name", "attn_desig", "email", "dealer_code", "jurisdiction",
+          "prior", "prior_date", "prior_ref", "current_instrument", "mode",
+          "signatory_name", "signatory_desig", "authority_confirmed", "notice_date",
+          "extra_notes", "_raw_addr", "_raw_prior", "_raw_extra"]
+
+
+def _generic_text(case: dict, docs: dict) -> list[str]:
+    out = [str(case.get(k) or "") for k in ("gen_title", "gen_subject", "gen_facts",
+                                            "gen_demand", "gen_consequences", "_narrative")]
+    out += [str(v or "") for k, v in case.items() if str(k).startswith("_raw_")]
+    for d in docs.values():
+        out.append(str(getattr(d, "name", "") or ""))
+        out.append(str(getattr(d, "text", "") or "")[:20000])
+    return out
+
+
+def _switch_kind(src: str, dst: str):
+    """A button callback: carry the common details from `src` to `dst` and go
+    there. Runs before the page, so the type radio can still be moved."""
+    ss = st.session_state
+    a, b = ss.case[src], ss.case[dst]
+    a_soft, b_soft = set(a.get("_defaults") or []), set(b.get("_defaults") or [])
+    wanted = {k for q in questions(dst) for k in q.fills} | {f"_raw_{q.id}" for q in questions(dst)}
+    for k in _CARRY:
+        v = a.get(k)
+        if k == "authority_confirmed":
+            # False is the unanswered (seeded) state, not an answer to keep; a
+            # yes is always someone's answer.
+            if k in wanted and _truthy(v):
+                b[k] = True
+                b_soft.discard(k)
+            continue
+        if k not in wanted or k in a_soft or v in (None, "", [], {}):
+            continue
+        if is_filled(b, k) and k not in b_soft:
+            continue                                # never overwrite what is there
+        b[k] = copy.deepcopy(v)
+        b_soft.discard(k)
+        if k in (a.get("_from_docs") or []):
+            b["_from_docs"] = sorted(set(b.get("_from_docs") or []) | {k})
+    b["_defaults"] = [x for x in (b.get("_defaults") or []) if x in b_soft]
+    if a.get("_office") and not b.get("_office"):
+        b["_office"] = a["_office"]
+    # What was typed as the facts of a generic notice is the matter in the
+    # person's own words: it goes in as instructions, and the target type's
+    # questions are filled from it when the documents are read.
+    told = "\n\n".join(str(a.get(k) or "").strip() for k in
+                       ("_narrative", "gen_facts", "gen_demand", "gen_consequences")
+                       if str(a.get(k) or "").strip())
+    if told and not str(b.get("_narrative") or "").strip():
+        b["_narrative"] = told
+    for dg, d in ss.docs[src].items():
+        if dg not in ss.docs[dst]:
+            ss.docs[dst][dg] = d
+            if DB.enabled() and getattr(d, "b64", ""):
+                import base64
+                ss.docbytes.setdefault(dg, (base64.b64decode(d.b64), None))
+    ss.drafted[dst] = False
+    ss.report.pop(dst, None)
+    ss.kind = dst
+    ss.pop("kind_radio", None)
+    ss["_reset_widgets"] = dst
+    ss["_switched_from"] = src
+
+
+def _dismiss_suggestion(kind: str):
+    st.session_state.case["generic"]["_detect_dismissed"] = kind
+
+
+def detection_banner(slot):
+    """On the Generic type: say so when the matter plainly is another type."""
+    if KIND != "generic":
+        return
+    sug = DETECT.suggest_type(_generic_text(CASE, DOCS))
+    if not sug or sug.kind not in TYPES or CASE.get("_detect_dismissed") == sug.kind:
+        return
+    name = TYPES[sug.kind]["name"]
+    with slot.container(border=True, key="glass_detect"):
+        st.markdown(f"<div class='q-ask'>This reads like a {_h.escape(name)}</div>"
+                    f"<div class='q-hint'>It mentions “{_h.escape(sug.why)}”. That type has "
+                    "CEAT's own structure and checks; a generic draft only lays out what you "
+                    "type. Switching carries the noticee, address, signatory, dates, your facts "
+                    "and the attachments across.</div>", unsafe_allow_html=True)
+        c1, c2 = st.columns(2)
+        c1.button(f"Switch to {name}", key=f"switch_{sug.kind}", type="primary",
+                  on_click=_switch_kind, args=("generic", sug.kind), **fit("button"))
+        c2.button("Keep it as a generic draft", key=f"keep_generic_{sug.kind}",
+                  on_click=_dismiss_suggestion, args=(sug.kind,), **fit("button"))
 
 
 def sheet_html(text: str, case: dict | None = None) -> str:
@@ -1023,7 +1469,7 @@ def paint_hero(rows, answered, pct, crit_open):
             <div class="bar"><i style="width:{pct}%"></i></div>
             <div class="legend">{answered} of {len(rows)} questions answered ·
               {len(DOCS)} document{'' if len(DOCS) == 1 else 's'} attached{
-                ' · account given' if str(CASE.get('_narrative') or '').strip() else ''}<br>
+                ' · instructions given' if str(CASE.get('_narrative') or '').strip() else ''}<br>
               {_h.escape(legend)}</div>
           </div>
         </div>""",
@@ -1037,28 +1483,9 @@ left, right = st.columns([1.04, 1], gap="large")
 
 # ----------------------------------------------------------- the questions --
 with left:
-    with st.container(border=True, key=f"glass_story_{KIND}"):
-        st.markdown('<div class="q-ask">Or just tell it the whole matter, in your own words'
-                    '</div>', unsafe_allow_html=True)
-        st.markdown('<div class="q-hint">Brief it the way you would brief a colleague — who, '
-                    'what, the cheques or invoices, the dates, what you want demanded. It reads '
-                    'this first and fills in the questions below; correct anything it got wrong. '
-                    'You can use this, the questions, attachments, or all three.</div>',
-                    unsafe_allow_html=True)
-        story = st.text_area("", value=CASE.get("_narrative", "") or "",
-                             key=f"w_{KIND}_narrative", height=150, label_visibility="collapsed",
-                             placeholder="e.g. Our Pune dealer Om Enterprises, proprietor Suresh "
-                                         "Patil at 8 Market Yard, gave us three cheques against "
-                                         "dealership dues. Cheque no. 220145 dated 02.05.2026 for "
-                                         "INR 1,50,000 drawn on Bank of Baroda, Pune, returned "
-                                         "06.05.2026 for “Funds Insufficient”, memo dated "
-                                         "06.05.2026 …")
-        if story != (CASE.get("_narrative") or ""):
-            CASE["_narrative"] = story
-            touch()
-        if story.strip():
-            st.markdown(f"<div class='ev'>held · {len(story.split())} words — read when you press "
-                        f"the button</div>", unsafe_allow_html=True)
+    # Filled in once the questions have run, so it reads what was just typed.
+    DETECT_SLOT = st.container()
+    prefill = documents_box()
 
     st.write("")
     f1, f2 = st.columns([2.1, 1])
@@ -1084,24 +1511,10 @@ with left:
         with st.container(border=True, key=f"glass_q_{KIND}_{r['q'].id}"):
             ask(r)
 
+    narrative_box()
+
     st.caption("Nothing here is compulsory. Answer what you know, attach what you have — "
                "anything still open is either asked for below or left as [● …] in the notice.")
-
-    with st.container(border=True, key=f"glass_docs_{KIND}"):
-        st.markdown("**Documents attached**")
-        if not DOCS:
-            st.caption("None yet. Attach against any question above — Excel, CSV, PDF, Word, "
-                       "JPG or PNG. They are read together, not one at a time.")
-        for dg, d in list(DOCS.items()):
-            c1, c2 = st.columns([5, 1])
-            icon = {"tables": "📊", "text": "📄", "image": "🖼️", "error": "⚠️"}.get(d.kind, "📄")
-            c1.markdown(f"{icon} `{d.name}`" + (f" — {d.note}" if d.note else ""))
-            if c2.button("remove", key=f"rm_{KIND}_{dg}"):
-                DOCS.pop(dg, None)
-                touch()
-                st.rerun()
-        if DOCS:
-            st.caption("Every file listed is carried into the annexure list.")
 
     st.write("")
     go = st.button("Analyse everything and draft the notice"
@@ -1111,6 +1524,13 @@ with left:
                "every attachment together, checks the matter, and drafts only if the notice "
                "can properly be made out.")
 
+    detection_banner(DETECT_SLOT)
+
+st.session_state.pop("_fresh_fill", None)
+if st.session_state.pop("_switched_from", None):
+    st.toast(f"Switched to {TYPES[KIND]['name']} — the details and attachments came across. "
+             "Read the documents to fill in the rest.")
+
 # The questions have now run and may have changed the case, so the meter and the
 # "still needed" list are recomputed before anything else reads them.
 ROWS, ANSWERED, PCT = readiness()
@@ -1118,31 +1538,23 @@ CRIT_OPEN = missing_critical(KIND, CASE)
 paint_hero(ROWS, ANSWERED, PCT, CRIT_OPEN)
 
 # ------------------------------------------------------------ the action ---
+if prefill:
+    with st.spinner("Reading the documents…"):
+        sync_matter()         # so the model calls below are recorded against this matter
+        if read_into_case(KIND)["applied"]:
+            touch()
+    # Show only what is still open: the point of reading first is to be asked
+    # for nothing the documents already answered.
+    st.session_state["_qfilter_next"] = "Not yet answered"
+    st.session_state["_fresh_fill"] = KIND
+    st.rerun()
+
 if go:
     with st.spinner("Reading the documents and checking the matter…"):
         sync_matter()         # so the model calls below are recorded against this matter
-        found = analyse(KIND, CASE, list(DOCS.values()))
-        applied, evidence = [], {}
-        for k, v in (found.values or {}).items():
-            if k not in LABELS and k not in TABLE_COLS:
-                continue
-            soft = k in (CASE.get("_defaults") or [])
-            if is_filled(CASE, k) and not soft:   # never overwrite the user
-                continue
-            if v in (None, "", [], {}):
-                continue
-            CASE[k] = v
-            if soft:
-                CASE["_defaults"] = [x for x in CASE.get("_defaults", []) if x != k]
-            applied.append(k)
-            evidence[k] = found.evidence.get(k, "")
-            if k in TABLE_COLS:
-                tk = f"{KIND}:{k}"
-                st.session_state.tver[tk] = st.session_state.tver.get(tk, 0) + 1
+        found = read_into_case(KIND)
         rep = validate(KIND, CASE, list(DOCS.values()))
-        st.session_state.report[KIND] = dict(applied=applied, evidence=evidence,
-                                             notes=found.notes, used_model=found.used_model,
-                                             rep=rep)
+        st.session_state.report[KIND] = dict(found, rep=rep)
         st.session_state.drafted[KIND] = rep.ok
         if rep.ok:
             push_history(KIND, CASE, rep)
@@ -1169,37 +1581,37 @@ with right:
 
     # ---- 1. draft ---------------------------------------------------------
     with tabs[0]:
-        if R and R["applied"]:
-            with st.expander(f"Read from the documents — {len(R['applied'])} field(s) filled",
-                             expanded=not drafted):
-                for k in R["applied"]:
-                    v = CASE.get(k)
-                    shown_v = f"{len(v)} rows" if isinstance(v, list) else str(v)[:70]
-                    st.markdown(f"**{label(k)}** — {_h.escape(shown_v)}  \n"
-                                f"<span class='ev'>{_h.escape(R['evidence'].get(k) or 'from the attachment')}</span>",
-                                unsafe_allow_html=True)
-                for n in R["notes"]:
-                    st.caption(n)
-
+        # What was read from the documents is shown once, on the left, where
+        # the questions are; it is not repeated here.
         if not drafted:
             if R is None:
                 st.info("**No notice drafted yet.** Answer what you can on the left and attach any "
                         "supporting documents, then press the button. The console reads everything "
                         "together, checks it, and drafts only once it has what this notice must "
                         "assert.", icon="📄")
-                if CRIT_OPEN:
-                    st.markdown("Still needed for this notice type: "
-                                + " ".join(f"<span class='pill warn'>{_h.escape(m)}</span>"
-                                           for m in CRIT_OPEN), unsafe_allow_html=True)
             elif not rep.blockers:
                 st.info("**The case has changed since it was last checked.** Press the button "
                         "again and the notice will be re-checked and redrafted.", icon="🔄")
             else:
-                st.error("**Not drafted — the matter does not check out yet.** Nothing has been "
-                         "assumed in place of what is missing.", icon="🚫")
+                st.error("**Not drafted — the matter did not check out when it was last "
+                         "checked.** Nothing has been assumed in place of what is missing.",
+                         icon="🚫")
+                # Missing essentials are listed live just below. The copy kept
+                # from the last check would go on showing a gap already filled.
+                gaps = tuple(f"{label(k)} — " for k in CRITICAL.get(KIND, []))
                 for b in rep.blockers:
-                    st.markdown(f"<span class='pill crit'>blocked</span> {_h.escape(b)}",
-                                unsafe_allow_html=True)
+                    if not b.startswith(gaps):
+                        st.markdown(f"<span class='pill crit'>blocked</span> {_h.escape(_dmy(b))}",
+                                    unsafe_allow_html=True)
+            # Live: recomputed from the answers on every run, not from the last check.
+            if CRIT_OPEN:
+                st.markdown("Still needed for this notice type: "
+                            + " ".join(f"<span class='pill warn'>{_h.escape(m)}</span>"
+                                       for m in CRIT_OPEN), unsafe_allow_html=True)
+            elif R is not None and rep.blockers:
+                st.caption("Everything essential is now answered — press the button to "
+                           "re-check.")
+            if R is not None and rep.blockers:
                 opt = missing_optional(KIND, CASE)
                 if opt:
                     st.caption("Separately, these are open and would show as [● …] in the draft — "
@@ -1360,15 +1772,8 @@ with right:
                 if k in seen:
                     continue
                 seen.add(k)
-                v = CASE.get(k)
-                if isinstance(v, list) and v:
-                    shown_v = f"{len(v)} rows"
-                elif is_filled(CASE, k):
-                    shown_v = fmt_date(v) if (k.endswith("_date") or k in ("notice_date", "reply_date")) \
-                        else ("INR " + fmt_amount(v) if k in ("amount", "dues", "principal", "tax")
-                              else str(v))
-                else:
-                    shown_v = ""
+                # Yes/No, DD.MM.YYYY and INR — never a raw True/False or ISO date.
+                shown_v = _show(k, CASE.get(k)) if is_filled(CASE, k) else ""
                 lines.append((k, shown_v, k in crit_keys))
         done = [x for x in lines if x[1]]
         open_ = [x for x in lines if not x[1]]
@@ -1454,9 +1859,11 @@ with right:
                 c1, c2 = st.columns(2)
                 if c1.button("Restore this case", key=f"rest_{i}", use_container_width=True):
                     st.session_state.kind = e["kind"]
+                    st.session_state["_kind_next"] = e["kind"]   # the type radio follows
                     st.session_state.case[e["kind"]] = copy.deepcopy(e["case"])
                     st.session_state.drafted[e["kind"]] = False
                     st.session_state.report.pop(e["kind"], None)
+                    st.session_state.filled.pop(e["kind"], None)
                     st.session_state["_reset_widgets"] = e["kind"]
                     st.toast("Restored — press the button to re-check it.")
                     st.rerun()

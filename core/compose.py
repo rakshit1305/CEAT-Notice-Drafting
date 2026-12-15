@@ -445,6 +445,38 @@ def as_cease(item: str) -> str:
     return lower_first(t)
 
 
+# Acts the other side must PERFORM rather than stop: recalling stock,
+# delivering up moulds, taking down listings. Listed under "cease and desist
+# from" they read as nonsense ("cease and desist from recall all such goods").
+_PERFORM_VERBS = (r"recall|deliver(?:\s+up)?|surrender|destroy|remove|take\s+down|withdraw|"
+                  r"render|furnish|provide|pay|return|hand\s+over|delete|de-?list|"
+                  r"publish|file|submit|confirm|give|issue")
+# "disclose" is both: "disclose confidential information" must stop, "disclose
+# in writing your suppliers" must be done.
+_PERFORM = re.compile(rf"^(?:{_PERFORM_VERBS})\b|^disclose\s+(?:in\s+writing|on\s+affidavit|to\s+the\s+"
+                      r"company|(?:the|your|all)\s+(?:names?|particulars|identit\w*|details|sources?|"
+                      r"suppliers|buyers|customers))", re.I)
+# Split only at a comma: "recall and withdraw from the market" is one act.
+_ACT_SPLIT = re.compile(rf",\s*(?:and\s+)?(?=\b(?:{_PERFORM_VERBS}|disclose|cease|stop|desist|refrain)\b"
+                        rf"(?!\s+of\b))", re.I)
+
+
+def split_acts(items: list[str]) -> list[str]:
+    """'cease selling X, recall all such goods, and deliver up the moulds' ->
+    three acts. Only splits where a new verb starts an act, so 'manufacturing,
+    selling or advertising' stays one."""
+    out = []
+    for it in items:
+        parts = [strip_end(x.strip(" ,;")) for x in _ACT_SPLIT.split(clean(it))]
+        out += [x for x in parts if x and not re.fullmatch(r"(?i)and|or", x)]
+    return out
+
+
+def is_perform(item: str) -> bool:
+    t = _CEASE_LEAD.sub("", clean(item)).strip()
+    return bool(_PERFORM.match(t)) and not _CEASE_LEAD.match(clean(item))
+
+
 def fit_right(raw, case, tpl: str | None) -> tuple[str, str]:
     """Cease and desist: 'The Company is the proprietor of and exclusively
     entitled to ___.'"""
@@ -1121,11 +1153,16 @@ def money_table(items: list[str]) -> dict | None:
     if len(rows) < 2:
         return None
     rows.append(["Total", "", "", fmt_amount(total)])
+    head = ["Invoice / reference", "Date", "Due date", "Amount (INR)"]
+    if all(r[2] in ("—", "") for r in rows):
+        # No line gave a due date: a column of dashes says nothing and reads as
+        # a gap in the particulars, so it is left out.
+        head = [h for i, h in enumerate(head) if i != 2]
+        rows = [[c for i, c in enumerate(r) if i != 2] for r in rows]
     # "derived" marks a table built by reading amounts out of prose, as opposed
     # to one the user typed into a grid. When both carry the same invoices, the
     # typed one is the one to keep — it has the columns the user chose to fill.
-    return dict(head=["Invoice / reference", "Date", "Due date", "Amount (INR)"],
-                rows=rows, src="derived")
+    return dict(head=head, rows=rows, src="derived")
 
 # --------------------------------------------------------------------------
 # long prose -> paragraphs and points
