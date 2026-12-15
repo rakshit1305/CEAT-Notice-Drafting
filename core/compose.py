@@ -879,6 +879,9 @@ def _sub_or_inline(lead: str, items: list[str], joiner: str = " ") -> tuple[str,
     return strip_end(lead) + ":", punctuate(items)
 
 
+_SHALL = re.compile(r"(?i)^(?:the\s+(?:dealer|distributor|noticee)|you)\s+shall\s+(.+)$")
+
+
 def fit_required_to(raw, case, clause_txt: str) -> tuple[str, list[str]]:
     """Termination: 'In terms of Clause X, you were required to ___.'"""
     f = fitted(case, "obligation", raw)
@@ -889,13 +892,18 @@ def fit_required_to(raw, case, clause_txt: str) -> tuple[str, list[str]]:
     items = [re.sub(r"^to\s+", "", i, flags=re.I) for i in as_items(contract_text(t))]
     mode = "verb" if was_to else ((f or {}).get("mode") or shape(items[0] if len(items) == 1 else t))
     lead = f"In terms of Clause {clause_txt}, you were required to"
+    # "The Dealer shall register …. The Dealer shall retain …" — the clause as
+    # the agreement words it. The notice says what *you* were required to do.
+    shall = [_SHALL.match(strip_end(x)) for x in sentences(t)]
+    if shall and all(shall):
+        return _sub_or_inline(lead, [lower_first(contract_text(m.group(1))) for m in shall])
     if mode in ("verb", "inline") or len(items) > 1:
         return _sub_or_inline(lead, [lower_first(i) for i in items])
     if mode == "noun":
         return _sub_or_inline(f"In terms of Clause {clause_txt}, your obligations included",
                               [lower_first(i) for i in items])
     return (f"In terms of Clause {clause_txt}, your obligations were as follows: "
-            + end_stop(cap_first(t))), []
+            + end_stop(cap_first(contract_text(t)))), []
 
 
 def fit_failed_as(raw, case) -> str:
@@ -921,6 +929,7 @@ _CAT_AMT = re.compile(r"(?i)(?:INR|Rs\.?|₹)\s*\d[\d,]*(?:\.\d+)?(?:\s*/-)?")
 # "…: 4 claims, INR 44,100 Duplicate claim — …: 4 claims, …" run together on one line
 _CAT_RUN = re.compile(r"(?:(?<=\d)|(?<=/-))[.;]?\s+(?=[A-Z][^:\n]{3,200}?:\s*\d{1,4}\s+"
                       + _CAT_UNIT + r"\b)")
+_CAT_BARE = re.compile(r"(?<![\w.,/])(?:\d{1,3}(?:,\d{2,3})+|\d{3,})(?:\.\d{1,2})?(?:\s*/-)?(?![\w.,%/])")
 _CAT_SPILL = re.compile(r"(?:(?<=\d)|(?<=/-))\s+(?=[A-Z][a-z]*\b)")
 _CAT_FILLER = re.compile(r"(?i)\b(?:credit(?:\s+notes?)?|passed|involving|amount(?:ing)?|"
                          r"totall?ing|value|worth|of|to|with|for)\b|[\s,;:()\-–—.]")
@@ -943,8 +952,15 @@ def _category(unit: str) -> dict | None:
         return None
     amt = ""
     a = _CAT_AMT.search(x)
+    if not a:
+        # "4 claims, credit passed 44100" — a figure with no INR in front is
+        # still the money when nothing but "credit passed" stands beside it
+        b = _CAT_BARE.search(x)
+        if b and not _CAT_FILLER.sub("", x[:b.start()] + x[b.end():]):
+            a = b
     if a:
-        amt = money_full(money_tidy(a.group(0).strip()), words=False)
+        v = to_float(a.group(0))
+        amt = (f"INR {fmt_amount(v)}" + ("/-" if float(v).is_integer() else "")) if v else ""
         x = x[:a.start()] + x[a.end():]
     x = strip_end(x.strip(" ,;:–—-()"))
     if not _CAT_FILLER.sub("", x):

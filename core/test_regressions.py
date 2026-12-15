@@ -889,3 +889,31 @@ def test_annexed_schedule_summary_is_a_list_not_a_run_on_sentence():
             "notice, which forms part of it. In summary:") in t
     assert "(a) in 7 claims, serial buffed;" in t and "(c) in 6 claims, customer denies purchase." in t
     assert "In summary, in" not in t
+
+
+def test_category_amount_written_without_inr_is_still_money():
+    # hosted run 3: "4 claims, credit passed 44100" printed the figure as it came
+    facts = ("The audit found 19 of 46 claims false.\n"
+             "Serial no. tampered — DOT/serial buffed and re-embossed: 4 claims, credit passed 44100\n"
+             "Duplicate claim — same serial already claimed: 4 claims, credit passed 73,100\n"
+             "Wear/damage photos not of the claimed tyre: 3 claims, credit passed 27200")
+    items = C.fit_failed_as_parts(facts, {})["items"]
+    assert items[0] == "in 4 claims (INR 44,100/-), serial no. tampered — DOT/serial buffed and re-embossed"
+    assert items[1].startswith("in 4 claims (INR 73,100/-), duplicate claim")
+    assert not any("credit passed" in i for i in items)
+    # a year or a clause number beside the count is not an amount
+    other = C.fit_failed_as_parts("Audit.\nLate filing: 2 claims, under Clause 7.4 from 2026\n"
+                                  "Wrong tyre: 3 claims", {})
+    assert other["items"][0] == "in 2 claims, late filing, under Clause 7.4 from 2026"
+
+
+def test_obligation_copied_from_the_clause_says_what_you_were_required_to_do():
+    # every hosted run: "your obligations were as follows: The Dealer shall register …"
+    t = text("termination", _hosted_termination(obligation=(
+        "The Dealer shall register a warranty claim on the Company’s Warranty Claim Portal only in "
+        "respect of a genuine complaint by the end customer. The Dealer shall retain every claimed "
+        "tyre for inspection until it is collected or scrapped as directed by the Company.")))
+    assert "The Dealer shall" not in t
+    assert "In terms of Clause 7.2, you were required to:" in t
+    assert "(a) register a warranty claim on the Company’s Warranty Claim Portal" in t
+    assert "(b) retain every claimed tyre for inspection" in t
