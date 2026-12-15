@@ -349,13 +349,32 @@ def _final(s: str) -> str:
     return C.polish(C.house_dates(C.tidy(_clauses(s))))
 
 
-def schedule_block(case: dict) -> tuple | None:
+_SCHED_UNIT = re.compile(r"(?i)\b(claim|invoice|order|transaction|consignment)s?\b")
+
+
+def schedule_unit(case: dict, unit: str = "") -> str:
+    """What the Schedule's rows are — "claims", "invoices" — from the facts,
+    so the notice does not call 19 warranty claims "items"."""
+    if unit:
+        return unit
+    m = _SCHED_UNIT.search(" ".join(str(case.get(k) or "") for k in
+                                    ("facts", "breach_facts", "obligation")))
+    return m.group(1).lower() + "s" if m else ""
+
+
+def schedule_parts(case: dict, unit: str = "") -> dict | None:
     """The item-by-item particulars as a Schedule with a total. For a notice
     that rests on 19 false claims or a run of unpaid invoices, these are the
-    evidence — a sentence saying "19 claims" is not."""
+    evidence — a sentence saying "19 claims" is not.
+
+    ref      the sentence that points to the Schedule
+    summary  "in 4 claims, …" per finding, when the rows carry more than one
+    table    the Schedule itself; table["annex"] when it goes after the signature
+    """
     sched = [r for r in rows(case, "schedule") if str(r.get("ref", "")).strip()]
     if not sched:
         return None
+    unit = schedule_unit(case, unit)
     total = sum(to_float(r.get("amt")) or 0 for r in sched)
     groups: dict[str, list] = {}
     for r in sched:
@@ -364,30 +383,49 @@ def schedule_block(case: dict) -> tuple | None:
             groups.setdefault(key, []).append(to_float(r.get("amt")) or 0)
     body = [[r.get("ref") or blank("reference"), fmt_date(r.get("date")) or "—",
              fmt_amount(r.get("amt")) or "—", r.get("finding") or "—"] for r in sched]
-    if total:
-        body.append(["Total", "", fmt_amount(total), ""])
-    lead = "The particulars are set out in the Schedule below, which forms part of this notice"
+    summary = []
     if len(groups) > 1:
-        # "in 4 cases, the serial number had been buffed; in 4 cases, …" — the
+        # "in 4 claims, the serial number had been buffed; in 4 claims, …" — the
         # reader should not have to count the rows themselves.
-        bits = [f"in {len(v)} case{'s' if len(v) != 1 else ''}, {C.lower_first(k)}"
-                for k, v in groups.items()]
-        lead += ". In summary, " + "; ".join(bits[:-1]) + ("; and " + bits[-1] if len(bits) > 1
-                                                           else bits[0]) + ". The particulars are"
-    if len(sched) > ANNEX_AFTER:
+        one = (unit or "cases")[:-1]
+        summary = [f"in {len(v)} {one if len(v) == 1 else unit or 'cases'}, {C.lower_first(k)}"
+                   for k, v in groups.items()]
+    n = len(sched)
+    if n > ANNEX_AFTER:
         # A long schedule goes after the signature, as the approved termination
         # notice has it; the body says where to find it.
-        n = len(sched)
-        lead = lead.replace("The particulars are set out in the Schedule below, which forms part of "
-                            "this notice", f"The particulars of each of the {n} items are set out in "
-                            "the Schedule annexed to this notice, which forms part of it")
-        lead = lead.replace(". The particulars are", "")
-        return (lead + ".", dict(annex=True, n=n,
-                                 head=["Sr.", "Reference", "Date", "Amount (INR)", "Finding / remark"],
-                                 rows=[[str(i)] + r for i, r in enumerate(body[:n], 1)]
-                                 + ([["Total", "", "", fmt_amount(total), ""]] if total else [])))
-    return (lead + ":", dict(head=["Reference", "Date", "Amount (INR)", "Finding / remark"],
-                             rows=body))
+        return dict(ref=f"The particulars of each of the {n} {unit or 'items'} are set out in the "
+                        "Schedule annexed to this notice, which forms part of it.",
+                    summary=summary,
+                    table=dict(annex=True, n=n, unit=unit or "items",
+                               head=["Sr.", "Reference", "Date", "Amount (INR)", "Finding / remark"],
+                               rows=[[str(i)] + r for i, r in enumerate(body, 1)]
+                               + ([["Total", "", "", fmt_amount(total), ""]] if total else [])))
+    if total:
+        body.append(["Total", "", fmt_amount(total), ""])
+    return dict(ref="The particulars are set out in the Schedule below, which forms part of this notice:",
+                summary=summary,
+                table=dict(head=["Reference", "Date", "Amount (INR)", "Finding / remark"], rows=body))
+
+
+def place_schedule(li: list, annex: list, case: dict, unit: str = "") -> None:
+    """The Schedule reference, with its summary as one point per finding (as
+    the approved termination notice lays it out), and the Schedule itself —
+    inline when short, after the signature when long."""
+    p = schedule_parts(case, unit)
+    if not p:
+        return
+    if not p["table"].get("annex"):
+        # six rows or fewer sit right under the reference; counting them again
+        # in a summary only repeats the table
+        li.append((p["ref"], p["table"]))
+        return
+    if p["summary"]:
+        li.append((C.strip_end(p["ref"]) + ". In summary:",
+                   dict(sub=[_frag(x) for x in C.punctuate(p["summary"], last=".")])))
+    else:
+        li.append(p["ref"])
+    annex.append(p["table"])
 
 
 ANNEX_AFTER = 6     # rows; a longer schedule is annexed after the signature
@@ -1308,12 +1346,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             li.append(fx or (p4 or "You are in breach of the said obligation, in that {{BREACH_FACTS}}. "
                              "Despite the Company's follow-ups, the breach subsists.").replace(
                 "{{BREACH_FACTS}}", blank("particulars of the breach")))
-            sch = schedule_block(case)
-            if sch and sch[1].get("annex"):
-                li.append(sch[0])
-                annex.append(sch[1])
-            elif sch:
-                li.append(sch)
+            place_schedule(li, annex, case)
             cure = TP("breach", "You are hereby called upon to remedy",
                       "You are hereby called upon to remedy/cure the aforesaid breach within "
                       "{{CURE_PERIOD}} from the date of receipt of this notice.", av)
@@ -1357,6 +1390,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                               SUBJECT_OF_AGREEMENT=C.fit_inline(case.get("subject_of"))
                               or blank("what the agreement governs"))))
             g = str(case.get("ground", "")).strip().capitalize()
+            placed = False      # the Schedule, once the facts have said where it goes
             if g.startswith("Convenience"):
                 li.append(f"In terms of Clause {cl}, the Company is entitled to terminate the Agreement "
                           f"by giving {C.fit_inline(case.get('notice_period')) or blank('notice period')} "
@@ -1379,7 +1413,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 li.append((lead, dict(sub=[_frag(x) for x in subs])) if subs else
                           (lead or f"In terms of Clause {ocl or blank('clause')}, you were required to "
                            + blank("the obligation")))
-                facts = C.fit_failed_as(case.get("facts"), case)
+                fp = C.fit_failed_as_parts(case.get("facts"), case)
                 cure = ""
                 if str(case.get("cure_given_date", "")).strip():
                     cure = (f" This is despite the cure period given on "
@@ -1387,13 +1421,28 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                     if str(case.get("cure_lapsed_date", "")).strip():
                         cure += f", which lapsed on {fmt_date(case['cure_lapsed_date'])}"
                     cure += "."
-                li.append((facts or "You have failed to do so, as " + blank("what happened")) + cure)
-            sch = schedule_block(case)
-            if sch and sch[1].get("annex"):
-                li.append(sch[0])
-                annex.append(sch[1])
-            elif sch:
-                li.append(sch)
+                if fp["items"]:
+                    # The breakdown is said once, as a list after "In summary:"
+                    # — the facts, the Schedule reference, then one point a
+                    # category; what the facts say after it is its own paragraph.
+                    sp = schedule_parts(case, fp["unit"])
+                    lead = fp["lead"]
+                    if sp and sp["table"].get("annex"):
+                        lead += " " + sp["ref"]
+                    li.append((lead + " In summary:",
+                               dict(sub=[_frag(x) for x in C.punctuate(fp["items"], last=".")])))
+                    if sp and not sp["table"].get("annex"):
+                        li.append((sp["ref"], sp["table"]))
+                    elif sp:
+                        annex.append(sp["table"])
+                    if fp["rest"] or cure:
+                        li.append((fp["rest"] + cure).strip())
+                    placed = True
+                else:
+                    li.append((fp["lead"] or "You have failed to do so, as " + blank("what happened"))
+                              + cure)
+            if not placed:
+                place_schedule(li, annex, case)
             # The sentence that joins the facts to the right being exercised.
             ocl2 = _bare_clause(case.get("obligation_clause"))
             if str(case.get("ground", "")).strip().lower().startswith("breach"):
@@ -1772,7 +1821,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
     encl = str(case.get("enclosures") or "").strip()
     encl = re.sub(r"(?i)^\s*encl(?:osures?)?\.?\s*:?\s*", "", encl)
     if annex and not re.search(r"(?i)schedule", encl):
-        sch_e = f"Schedule (particulars of the {annex[0]['n']} items referred to above)"
+        sch_e = (f"Schedule (particulars of the {annex[0]['n']} "
+                 f"{annex[0].get('unit') or 'items'} referred to above)")
         encl = sch_e + ("; " + encl if encl else "")
     if encl:
         blocks.append(Block("p", text="Encl.: " + _final(encl)))

@@ -906,18 +906,126 @@ def fit_failed_as(raw, case) -> str:
         return ""
     # Someone who types "You have failed to do so, in that …" should not get it
     # twice. The lead belongs to the template, not to the answer.
+    return _failed_as(t, (f or {}).get("mode"))
+
+
+# One category of a count, as people type it in the facts: "Duplicate claim —
+# same serial already claimed: 4 claims, INR 73,100", or "in 4 claims, the
+# serial number had been buffed".
+_CAT_UNIT = r"(?:claims?|cases?|invoices?|instances?|items?|orders?|transactions?|tyres?)"
+_CAT_AFTER = re.compile(r"^(?P<f>[^:\n]{3,200}?)\s*:\s*(?P<n>\d{1,4})\s+(?P<u>" + _CAT_UNIT
+                        + r")\b\s*(?P<x>.*)$", re.I)
+_CAT_BEFORE = re.compile(r"^(?:in\s+(?P<n1>\d{1,4})\s+(?P<u1>" + _CAT_UNIT + r")\s*[,:–—-]"
+                         r"|(?P<n2>\d{1,4})\s+(?P<u2>" + _CAT_UNIT + r")\s*[:–—])\s*(?P<f>.+)$", re.I)
+_CAT_AMT = re.compile(r"(?i)(?:INR|Rs\.?|₹)\s*\d[\d,]*(?:\.\d+)?(?:\s*/-)?")
+# "…: 4 claims, INR 44,100 Duplicate claim — …: 4 claims, …" run together on one line
+_CAT_RUN = re.compile(r"(?:(?<=\d)|(?<=/-))[.;]?\s+(?=[A-Z][^:\n]{3,200}?:\s*\d{1,4}\s+"
+                      + _CAT_UNIT + r"\b)")
+_CAT_SPILL = re.compile(r"(?:(?<=\d)|(?<=/-))\s+(?=[A-Z][a-z]*\b)")
+_CAT_FILLER = re.compile(r"(?i)\b(?:credit(?:\s+notes?)?|passed|involving|amount(?:ing)?|"
+                         r"totall?ing|value|worth|of|to|with|for)\b|[\s,;:()\-–—.]")
+
+
+def _category(unit: str) -> dict | None:
+    s = strip_end(unit.strip())
+    m = _CAT_AFTER.match(s)
+    if m:
+        n, u, f, x = m.group("n"), m.group("u"), m.group("f"), m.group("x")
+    else:
+        m = _CAT_BEFORE.match(s)
+        if not m:
+            return None
+        n = m.group("n1") or m.group("n2")
+        u = m.group("u1") or m.group("u2")
+        f, x = m.group("f"), ""
+    f = strip_end(f).strip(" –—-")
+    if not f or len(f.split()) > 40:
+        return None
+    amt = ""
+    a = _CAT_AMT.search(x)
+    if a:
+        amt = money_full(money_tidy(a.group(0).strip()), words=False)
+        x = x[:a.start()] + x[a.end():]
+    x = strip_end(x.strip(" ,;:–—-()"))
+    if not _CAT_FILLER.sub("", x):
+        x = ""
+    u = u.lower()
+    u = u if u.endswith("s") else u + "s"
+    return dict(n=int(n), unit=u, finding=f, amt=amt, extra=x)
+
+
+def split_findings(t: str) -> tuple[list[str], list[dict], list[str]]:
+    """Facts that break a count down by category, one category a line, come
+    apart into the facts before the breakdown, the categories, and the facts
+    after it. Fewer than two categories means there is no breakdown."""
+    units = []
+    for line in str(t or "").split("\n"):
+        for part in _CAT_RUN.sub("\n", line).split("\n"):
+            for s in sentences(part):
+                # "…: 3 claims, INR 27,200 All 19 claims were submitted …" — the
+                # sentence after the last category, with no full stop between
+                for m in _CAT_SPILL.finditer(s):
+                    head = s[:m.start()]
+                    if _CAT_AMT.search(head) and _category(head):
+                        units.extend([head, s[m.end():]])
+                        break
+                else:
+                    units.append(s)
+    cats = [_category(u) for u in units]
+    idx = [i for i, c in enumerate(cats) if c]
+    if len(idx) < 2:
+        return units, [], []
+    intro = units[:idx[0]]
+    rest = [u for i, u in enumerate(units) if i > idx[0] and not cats[i]]
+    # "Category-wise findings:" — the list gets its own "In summary:"
+    if intro and intro[-1].rstrip().endswith(":") and len(intro[-1].split()) <= 8:
+        intro = intro[:-1]
+    return intro, [cats[i] for i in idx], rest
+
+
+def category_item(c: dict) -> str:
+    """'in 4 claims (INR 44,100/-), the serial number had been buffed'."""
+    n, u = c["n"], c["unit"]
+    u = u[:-1] if n == 1 and u.endswith("s") else u
+    head = f"in {n} {u}" + (f" ({c['amt']})" if c.get("amt") else "")
+    body = lower_first(house_dates(house_self(house_you(c["finding"])[0])))
+    if c.get("extra"):
+        body += ", " + house_dates(house_self(house_you(c["extra"])[0]))
+    return f"{head}, {body}"
+
+
+def _failed_as(t: str, mode: str | None = None) -> str:
     t = re.sub(r"(?i)^you\s+have\s+failed\s+to\s+do\s+so\s*[,.:;]?\s*"
                r"(?:in\s+that|as|because|since)?\s*[,.:;]?\s*", "", t).strip()
     if not t:
         return ""
-    mode = (f or {}).get("mode") or shape(t)
-    if mode in ("clause", "inline"):
+    mode = mode or shape(t)
+    if mode in ("clause", "inline", "noun"):
         return f"You have failed to do so, as {lower_first(t)}."
     if mode == "failure":
         return f"You have failed to do so, in that you have {lower_first(t)}."
-    if mode == "noun":
-        return f"You have failed to do so, as {lower_first(t)}."
     return "You have failed to do so. " + end_stop(cap_first(t))
+
+
+def fit_failed_as_parts(raw, case) -> dict:
+    """Termination facts with a category breakdown in them — "Duplicate claim:
+    4 claims, INR 73,100" a line — laid out as the approved notice has it: the
+    facts, then "In summary:" and one point per category, then whatever the
+    facts say after the breakdown as a paragraph of its own. Printed as one
+    paragraph, the lines ran into each other and were cut in two mid-list.
+    `items` is empty when the facts hold no breakdown."""
+    f = fitted(case, "facts", raw)
+    t = strip_end(clean(raw)) if not f else strip_end(f["text"])
+    intro, cats, rest = split_findings(t)
+    if not cats:
+        return dict(lead=fit_failed_as(raw, case), items=[], rest="", unit="", n=0)
+    lead = _failed_as(contract_text(strip_end(" ".join(intro)))) if intro else ""
+    units = {c["unit"] for c in cats}
+    return dict(lead=lead or "You have failed to do so.",
+                items=[category_item(c) for c in cats],
+                rest=end_stop(cap_first(contract_text(" ".join(rest)))) if rest else "",
+                unit=units.pop() if len(units) == 1 else "",
+                n=sum(c["n"] for c in cats))
 
 
 def fit_event(raw, case, date_txt: str, clause_txt: str) -> str:

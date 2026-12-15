@@ -816,3 +816,76 @@ def test_existing_orders_answer_given_as_a_sentence_is_not_slotted_into_one():
     assert ("Orders placed and accepted before 01.11.2026 shall be supplied at the prices prevailing "
             "on acceptance. All orders accepted on or after 01.11.2026 shall be at the revised prices.") \
         in short
+
+
+# Hosted run, termination: the per-category lines of the facts ran together, the
+# paragraph was cut in two in the middle of them, and the Schedule summary then
+# listed the same categories a second time.
+_AUDIT_FACTS = (
+    "Technical Services — Warranty Claims Audit Report No. TS/WCA/SZ/2026/019 dated 12.09.2026 "
+    "covered warranty claims registered during 01.01.2026 to 30.06.2026. All 46 claims registered "
+    "by you in the audit period were examined, and 19 claims were found false or fraudulent, "
+    "involving total credit of INR 2,24,400 passed to your account.\n"
+    "Serial no. tampered — DOT/serial buffed and re-embossed: 4 claims, INR 44,100\n"
+    "Duplicate claim — same serial already claimed: 4 claims, INR 73,100\n"
+    "Customer denies purchase and claim (verified by call): 4 claims, INR 20,000\n"
+    "Customer mobile number invalid / not in service: 4 claims, INR 60,000\n"
+    "Wear/damage photos not of the claimed tyre: 3 claims, INR 27,200\n"
+    "All 19 claims were submitted through your own Portal login user ID SBT0342, and the credit "
+    "notes were accepted in your account without objection.")
+_AUDIT_CATS = [("Serial no. tampered — DOT/serial buffed and re-embossed", 4),
+               ("Duplicate claim — same serial already claimed", 4),
+               ("Customer denies purchase and claim (verified by call)", 4),
+               ("Customer mobile number invalid / not in service", 4),
+               ("Wear/damage photos not of the claimed tyre", 3)]
+_AUDIT_SCHEDULE = [dict(ref=f"WC/SZ/26/{i:03d}", date="2026-02-10", amt="11800", finding=f)
+                   for i, f in enumerate((f for f, n in _AUDIT_CATS for _ in range(n)), 1)]
+
+
+def _paras(t):
+    return [p for p in t.split("\n\n") if p.strip()]
+
+
+@pytest.mark.parametrize("facts", [
+    _AUDIT_FACTS,
+    # the same facts with each line made a sentence
+    " ".join(l if l.endswith(".") else l + "." for l in _AUDIT_FACTS.split("\n")),
+    # and with the category lines run together on one line, no full stops
+    _AUDIT_FACTS.split("\n")[0] + " " + " ".join(_AUDIT_FACTS.split("\n")[1:6]) + " "
+    + _AUDIT_FACTS.split("\n")[6],
+])
+def test_termination_category_breakdown_is_one_list_said_once(facts):
+    t = text("termination", _hosted_termination(facts=facts, schedule=_AUDIT_SCHEDULE))
+    paras = _paras(t)
+    lead = [p for p in paras if "In summary:" in p]
+    assert len(lead) == 1, "the breakdown is given once"
+    p = lead[0]
+    # the facts, then where the particulars are, then one point per category
+    assert p.index("19 claims were found false") < p.index(
+        "The particulars of each of the 19 claims are set out in the Schedule annexed") \
+        < p.index("In summary:")
+    assert "(a) in 4 claims (INR 44,100/-), serial no. tampered" in p
+    assert "(b) in 4 claims (INR 73,100/-), duplicate claim" in p
+    assert "and\n" in p and "(e) in 3 claims (INR 27,200/-), wear/damage photos not of the claimed " \
+                            "tyre." in p
+    # no category is repeated anywhere else in the body, and none is cut off
+    body = t.split("Yours faithfully")[0]
+    assert body.count("customer mobile number invalid") + body.count(
+        "Customer mobile number invalid") == 1
+    assert "in 4 cases" not in body and "INR 44,100/- (Rupees" not in body
+    # what the facts say after the breakdown is a paragraph of its own
+    after = paras[paras.index(p) + 1]
+    assert after.split(". ", 1)[1].startswith("All 19 claims were submitted through your own Portal")
+    assert "Encl.: Schedule (particulars of the 19 claims referred to above)" in t
+
+
+def test_annexed_schedule_summary_is_a_list_not_a_run_on_sentence():
+    # plain facts: the Schedule's own findings are summarised, as a list
+    sched = [dict(ref=f"WC/{i}", date="2026-01-12", amt="11800",
+                  finding=["Serial buffed", "Duplicate serial", "Customer denies purchase"][i % 3])
+             for i in range(19)]
+    t = text("termination", _hosted_termination(schedule=sched))
+    assert ("The particulars of each of the 19 claims are set out in the Schedule annexed to this "
+            "notice, which forms part of it. In summary:") in t
+    assert "(a) in 7 claims, serial buffed;" in t and "(c) in 6 claims, customer denies purchase." in t
+    assert "In summary, in" not in t
