@@ -983,17 +983,66 @@ def fit_relief(raw, case, clause_txt: str) -> tuple[str, list[str]]:
             punctuate([lower_first(i) for i in items]))
 
 
-def fit_called_upon(raw, case, slot: str, lead: str, lead_noun: str = "") -> tuple[str, list[str]]:
+_WD_OPEN = re.compile(r"^(?:(?:and|or)\s+)?(?:(?:upon|on|after|with\s+effect\s+from)\s+(?:the\s+)?"
+                      r"(?:said\s+)?(?:termination|expiry)(?:\s+of\s+(?:the|this)\s+agreement)?\s*,?\s*)?",
+                      re.I)
+_WD_SUBJ = re.compile(r"^(?:(?:you|the\s+dealer|dealer|the\s+distributor|distributor)\s+)?"
+                      r"(?:shall|must|will)\s+", re.I)
+# Not something the other party is called upon to do: a right of the Company,
+# or a thing that simply happens ("your access … shall stand revoked").
+_WD_EFFECT = re.compile(r"^(?:the\s+)?company\b|\bshall\s+stand\s+(?:revoked|terminated|withdrawn|"
+                        r"cancelled|suspended|forfeited)\b|^your\s+[\w\s’']{1,60}?\s+shall\b", re.I)
+
+
+def _wind_item(item: str) -> tuple[str, bool]:
+    """One wind-down line as it reads after "you are called upon to", and
+    whether it is an effect of termination rather than an obligation. The
+    agreement's own wording ("Upon termination, the Dealer shall …", "and the
+    Dealer's access …", "shall not hold himself out …") did not fit the lead."""
+    t = _WD_OPEN.sub("", item.strip())
+    t = re.sub(r"(?i)^(?:the\s+)?dealer[’']s\b", "your", t)
+    if _WD_EFFECT.search(t) and not _WD_SUBJ.match(t):
+        return re.sub(r"(?i)^company\b", "the Company", t), True
+    t = _WD_SUBJ.sub("", t)
+    t = re.sub(r"(?i)\bhimself/herself\b|\b(?:him|her|it)self\b|\bthemselves\b", "yourself", t)
+    return t, False
+
+
+def effects_para(effects: list[str], event: str = "termination") -> str:
+    """'Further, upon termination, your access … shall stand revoked.'"""
+    es = [strip_end(e) for e in effects if strip_end(e)]
+    if not es:
+        return ""
+    body = es[0] if len(es) == 1 else "; ".join(es[:-1]) + "; and " + es[-1]
+    return f"Further, upon {event}, {lower_first(body)}."
+
+
+def fit_called_upon(raw, case, slot: str, lead: str, lead_noun: str = "",
+                    effects: list | None = None) -> tuple[str, list[str]]:
     """'Upon termination/expiry, you are called upon to ___.' — wind-down items.
 
     Items written as noun phrases ("removal of all signage") cannot follow
     "called upon to" — that produced "you are called upon to appropriation of
-    the security deposit". A noun-phrase list gets a lead that fits it."""
+    the security deposit". A noun-phrase list gets a lead that fits it.
+
+    Given an `effects` list, lines that are not the other party's to do (the
+    Company's rights, access that stands revoked) are moved into it, for the
+    caller to print as their own sentence."""
     f = fitted(case, slot, raw)
     t = contract_text(strip_end(clean(raw)) if not f else strip_end(f["text"]))
     if not t:
         return "", []
-    items = [lower_first(re.sub(r"^to\s+", "", i, flags=re.I)) for i in as_items(t)]
+    items = []
+    for i in as_items(t):
+        txt, eff = _wind_item(re.sub(r"^to\s+", "", i, flags=re.I))
+        if not txt:
+            continue
+        if eff and effects is not None:
+            effects.append(txt)
+        else:
+            items.append(lower_first(txt))
+    if not items:
+        return "", []
     nouny = sum(1 for i in items if _LISTY.match(i) and not re.match(
         r"(?:pay|remove|return|cease|refund|deliver|hand|submit|settle|transfer|stop|deposit)\b",
         i, re.I))

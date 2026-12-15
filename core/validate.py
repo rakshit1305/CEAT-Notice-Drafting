@@ -540,12 +540,29 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         fct = str(case.get("facts") or "")
         m_ = re.search(r"\b(\d{2,})\s+(claims?|invoices?|items?|instances?|transactions?|entries)\b",
                        fct, re.I)
-        if m_ and not re.search(r"schedule|annexure|enclosed|annexed", fct + str(case.get("extra_notes") or ""),
-                                re.I):
+        if m_ and not rows(case, "schedule") \
+                and not re.search(r"schedule|annexure|enclosed|annexed", fct + str(case.get("extra_notes") or ""),
+                                  re.I):
             add_flag("warn", f"The facts rely on {m_.group(1)} {m_.group(2).lower()} but no schedule of "
                              "particulars is mentioned. For a termination of this kind the particulars "
                              "(reference, date, amount, finding) are the evidence — annex them as a "
                              "Schedule and refer to it here.")
+
+        # Dues already net of the deposit: the notice sets the deposit off
+        # itself, so it would be deducted twice (seen on the hosted run, where
+        # 1,24,400 was saved as the dues and the notice demanded 24,400).
+        tot_ = sum(to_float(r.get("amt")) or 0 for r in rows(case, "schedule"))
+        due_, dep_ = to_float(case.get("dues")), to_float(case.get("deposit_held"))
+        if tot_ and due_ and abs(tot_ - due_) > 1:
+            if dep_ and abs(tot_ - dep_ - due_) <= 1:
+                add_flag("crit", f"The dues (INR {fmt_amount(due_)}) are the Schedule total "
+                                 f"(INR {fmt_amount(tot_)}) less the security deposit "
+                                 f"(INR {fmt_amount(dep_)}). The notice sets the deposit off itself, "
+                                 f"so it would be deducted twice. Enter the dues before the deposit: "
+                                 f"INR {fmt_amount(tot_)}.")
+            else:
+                add_flag("warn", f"The Schedule totals INR {fmt_amount(tot_)} but the dues are "
+                                 f"INR {fmt_amount(due_)}. Check which figure the notice should demand.")
 
         # the same content in two paragraphs
         facts_t = re.sub(r"\W+", " ", str(case.get("facts") or "")).lower()

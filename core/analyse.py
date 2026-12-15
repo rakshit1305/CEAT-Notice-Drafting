@@ -46,8 +46,13 @@ def _client():
 def _prompt(kind: str, case: dict, docs: list[Doc]) -> str:
     ref = SK.notice_ref(kind)
     rules = "\n".join(f"{r.n}. {r.title}. {r.body}" for r in SK.golden_rules())
+    # Seeded conveniences (today's date, "BY SPEED POST", the default signatory)
+    # are not something the user told us. Sent as "authoritative", they beat
+    # "Mode: By Registered Post A.D. and email" in the instructions on the
+    # hosted run.
+    soft = set(case.get("_defaults") or [])
     known = {k: v for k, v in case.items()
-             if not k.startswith("_") and v not in (None, "", [], {})}
+             if not k.startswith("_") and k not in soft and v not in (None, "", [], {})}
     wanted = [k for k in SCALAR_KEYS] + list(TABLE_COLS)
 
     doc_blocks = []
@@ -161,6 +166,11 @@ Valid table field keys, each an array of objects with exactly these columns:
 """
 
 
+# How the notice goes out and who signs it are the sender's choices. When the
+# instructions state them, they stand over anything the model offers.
+_SENDER_CHOICES = {"mode", "signatory_name", "signatory_desig", "authority_confirmed",
+                   "notice_date", "our_ref", "enclosures"}
+
 # Things the model got wrong before these were spelled out.
 _KIND_RULES = {
     "s138": (
@@ -204,11 +214,24 @@ _KIND_RULES = {
         "and finding exactly as the report gives them. Return EVERY such row, not a sample.\n"
         "- dues is the total the other party owes BEFORE any security deposit is appropriated; "
         "deposit_held is the deposit. Do not net one off against the other — the notice does that.\n"
+        "- dues and deposit_held are figures only (e.g. 224400). Interest, rates, dates and clauses "
+        "go in facts or wind_down, never in a money field.\n"
+        "- subject_of is what the agreement governs, as a phrase that reads after \"governing\" — "
+        "e.g. \"your appointment as the Company's authorised dealer for its tyres, tubes and flaps "
+        "in Hyderabad\" — taken from the recitals or the appointment clause.\n"
         "- wind_down: one obligation per line, each with the clause that imposes it where the "
-        "agreement gives one (e.g. \"return all unused warranty claim forms (Clause 13.1(c))\").\n"
+        "agreement gives one (e.g. \"return all unused warranty claim forms (Clause 13.1(c))\"). "
+        "Only what the other party must do: leave out the Company's own rights, such as "
+        "appropriating the deposit.\n"
         "- ground is \"Breach\" when termination is for a breach; effect_on_receipt is \"Yes\" when "
         "the clause or the user says termination is effective on receipt, and then effective_date "
         "is left out."),
+    "renewal": (
+        "- subject_of is what the agreement governs, as a phrase that reads after \"governing\", "
+        "taken from the recitals or the appointment clause.\n"
+        "- dues is a figure only (e.g. 85000); interest, dates and clauses never go in it.\n"
+        "- wind_down: one obligation per line, with its clause where the agreement gives one. Only "
+        "what the other party must do."),
     "fm": (
         "- fm_event is the event itself. affected is what the Company cannot perform. impact is how "
         "long it will last. Keep them in their own fields.\n"
@@ -1073,11 +1096,16 @@ def analyse(kind: str, case: dict, docs: list[Doc]) -> Found:
                 if k not in found.values or found.values[k] in (None, "", [], {}):
                     found.values[k] = v
                     found.evidence.setdefault(k, evs.get(k, "read from what you typed"))
-                elif vals is ft_vals and k not in TABLE_COLS and v not in (None, "", [], {}) \
+                elif (vals is ft_vals or k in _SENDER_CHOICES) and k not in TABLE_COLS \
+                        and v not in (None, "", [], {}) \
                         and str(v).strip() != str(found.values[k]).strip():
                     # A direct answer to the question beats a value guessed from
                     # a file: "Clause 12.1(a)" typed in the box, not the "12.1"
-                    # heading the agreement was searched for.
+                    # heading the agreement was searched for. So does what the
+                    # instructions say about how the notice goes out and who
+                    # signs it — no document can decide that, yet the model
+                    # put "By Speed Post" over "Mode: By Registered Post A.D.
+                    # and email" on the hosted run.
                     found.values[k] = v
                     found.evidence[k] = evs.get(k, "read from what you typed")
         for n in nv_notes:

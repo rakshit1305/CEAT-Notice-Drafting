@@ -663,3 +663,156 @@ def test_years_quantities_and_distances_are_not_turned_into_money():
     assert m("valid for 2026 and 2027", words=False) == "valid for 2026 and 2027"
     assert m("tread life of 40000 km", words=False) == "tread life of 40000 km"
     assert m("for 400 units", words=False) == "for 400 units"
+
+
+# --------------------------------------------------------------------------
+# Found on the hosted run of 15 Dec 2026 (termination, testers' three files)
+# --------------------------------------------------------------------------
+from core.words import to_float                                  # noqa: E402
+from core import normalise as NZ                                 # noqa: E402
+
+_HOSTED_WD = (
+    "Upon termination, the Dealer shall pay to the Company all amounts due, including refunds under "
+    "Clause 7.4, within 15 days of termination (Clause 13.1(a))\n"
+    "The Company may appropriate the security deposit under Clause 6.2 (Clause 13.1(b))\n"
+    "The Dealer shall remove all signage, fascia and display material bearing the Company’s "
+    "trademarks within 7 days (Clause 13.1(c))\n"
+    "and the Dealer’s access to the Warranty Claim Portal shall stand revoked (Clause 13.1(f))\n"
+    "The Dealer shall not hold himself out as an authorised dealer of the Company after "
+    "termination (Clause 8.1)")
+
+
+def _hosted_termination(**kw):
+    case = dict(
+        noticee_type="Individual / sole proprietor", noticee_name="Mr. Venkata Rajesh Reddy",
+        firm_name="M/s SAI BALAJI TYRES", address="Plot No. 14, Balanagar, Hyderabad – 500037",
+        dealer_code="CEAT/S/HYD/0342", agreement_name="Dealership Agreement",
+        agreement_date="2023-03-15", clause_no="12.1(a)", ground="Breach", obligation_clause="7.2",
+        obligation="register warranty claims only for genuine complaints",
+        facts="The audit found 19 of 46 claims false.", effect_on_receipt="Yes",
+        deposit_held="100000", dues="224400", wind_down=_HOSTED_WD,
+        schedule=[dict(ref=f"WC/{i}", date="2026-01-12", amt="11800", finding="Duplicate claim")
+                  for i in range(18)] + [dict(ref="WC/18", date="2026-01-12", amt="12000",
+                                              finding="Duplicate claim")],
+        mode="BY REGISTERED POST A.D. AND EMAIL", notice_date="2026-09-22",
+        signatory_name="Ramesh Iyer", signatory_desig="General Manager – Legal",
+        authority_confirmed=True)
+    case.update(kw)
+    return case
+
+
+def test_amount_in_a_sentence_is_not_its_digits_run_together():
+    # "124400 with 12% interest … Clause 7.4" printed as INR 12,44,00,127.40
+    assert to_float("124400 with 12% interest from the credit dates under Clause 7.4") == 124400
+    assert to_float("INR 2,24,400/- (Rupees Two Lakh Twenty Four Thousand Four Hundred Only)") == 224400
+    assert to_float("dues as on 31.03.2026: 1,24,400") == 124400
+    assert to_float("2.24 lakh") == 224000
+    assert to_float("12.01.2026") is None
+    assert to_float("2,24,400") == 224400 and to_float("-500") == -500
+
+
+def test_money_field_keeps_the_figure_and_says_what_it_dropped():
+    vals, notes = NZ.normalise("termination", {"dues": "124400 with 12% interest under Clause 7.4"}, {})
+    assert vals["dues"] == "124400"
+    assert any("only the figure 124400 was kept" in n for n in notes)
+
+
+def test_rpad_is_registered_post():
+    assert NZ.mode("RPAD and email") == "BY REGISTERED POST A.D. AND EMAIL"
+
+
+def test_termination_wind_down_reads_as_the_dealers_obligations():
+    t = text("termination", _hosted_termination())
+    # the balance is demanded once — the list already says "pay … all amounts due"
+    assert "called upon to pay the balance" not in t
+    assert "Upon termination, you are called upon to:" in t
+    # the Company's own right is not something the dealer is called upon to do
+    assert "may appropriate the security deposit" not in t
+    assert "not hold yourself out as an authorised dealer" in t
+    assert "himself" not in t and "shall not hold" not in t
+    assert "upon termination, you shall pay" not in t.lower()
+    # what simply happens on termination is its own sentence
+    assert ("Further, upon termination, your access to the Warranty Claim Portal shall stand "
+            "revoked") in t
+    assert "(f) and" not in t and "dealer’s access" not in t.lower()
+
+
+def test_dues_already_net_of_the_deposit_are_flagged():
+    r = validate("termination", _hosted_termination(dues="124400"))
+    assert any(sev == "crit" and "deducted twice" in msg for sev, msg in r.flags)
+    clean = validate("termination", _hosted_termination())
+    assert not any("deducted twice" in msg for _, msg in clean.flags)
+    # the Schedule is annexed, so no "no schedule of particulars" warning
+    assert not any("no schedule of particulars" in msg for _, msg in clean.flags)
+
+
+def test_instructions_on_mode_and_signatory_beat_the_model(monkeypatch):
+    # the model put "By Speed Post" over "Mode: By Registered Post A.D. and email"
+    monkeypatch.setattr(A, "llm_ready", lambda: True)
+    monkeypatch.setattr(A, "_call_text", lambda kind, case, docs: A.Found(
+        values={"mode": "BY SPEED POST", "signatory_name": "Someone Else"},
+        evidence={"mode": "What the user has already told us"}, used_model=True))
+    story = ("Draft a termination notice.\nMode: By Registered Post A.D. and email\n"
+             "Signatory: Ramesh Iyer, General Manager – Legal (authorised to sign)")
+    got = A.analyse("termination", {"_narrative": story}, [])
+    assert got.values["mode"] == "BY REGISTERED POST A.D. AND EMAIL"
+    assert got.values["signatory_name"] == "Ramesh Iyer"
+
+
+def test_one_line_instructions_give_date_mode_and_signatory():
+    from core.freetext import narrative
+    vals, _, _ = narrative("price", (
+        "Draft a price adjustment notice. Date of notice: 22.09.2026. Mode: By Speed Post and email. "
+        "Signatory: Rohit Malhotra, General Manager – Legal (authorised to sign). Prior notices: None "
+        "sent to this customer on price revision."))
+    assert vals["notice_date"] == "22.09.2026"
+    assert vals["mode"] == "BY SPEED POST AND EMAIL"
+    assert vals["signatory_name"] == "Rohit Malhotra"
+    assert vals["signatory_desig"] == "General Manager – Legal"       # not "… Prior notices: None"
+    assert vals["authority_confirmed"] is True
+    v2, _, _ = narrative("termination", "Signed by Mr. A. K. Verma, Sr. Manager – Legal. Mode: speed post")
+    assert v2["signatory_name"] == "Mr. A. K. Verma"
+
+
+def test_seeded_defaults_are_not_sent_as_what_the_user_said():
+    # today's date and "BY SPEED POST" went to the model as authoritative and won
+    case = {"mode": "BY SPEED POST", "notice_date": "2026-12-15", "noticee_name": "Mr. X",
+            "_defaults": ["mode", "notice_date"]}
+    p = A._prompt("price", case, [])
+    told = p.split("WHAT THE USER HAS ALREADY TOLD US")[1].split("WHAT THE USER TYPED")[0]
+    assert "Mr. X" in told
+    assert "BY SPEED POST" not in told and "2026-12-15" not in told
+
+
+def _hosted_price(**kw):
+    case = dict(
+        noticee_type="Company + directors", noticee_name="MARUDHAR TRANSPORT CO. PVT. LTD.",
+        noticee_address="E-112, Road No. 9, Vishwakarma Industrial Area, Jaipur – 302013",
+        agreement_name="Rate Contract for Supply of Tyres", agreement_date="2026-04-01", clause_no="4",
+        reason="the rise in natural rubber prices", effective_date="2026-11-01",
+        prices=[dict(sku="TBR-2958", old="24500", nw="26020", pct="6.2")],
+        price_working="Variation vs Base Price: 17.84% / 0.178378378378378\n"
+                      "Threshold under Clause 4.1: 10% / 0.1; threshold crossed: YES",
+        pre_orders="Purchase orders accepted by CEAT before 01.11.2026 shall be supplied at the prices "
+                   "prevailing on the date of acceptance. All purchase orders accepted on or after "
+                   "01.11.2026 shall be supplied at the revised prices.",
+        mode="BY SPEED POST AND EMAIL", notice_date="2026-09-22", signatory_name="Rohit Malhotra",
+        signatory_desig="General Manager – Legal", authority_confirmed=True)
+    case.update(kw)
+    return case
+
+
+def test_price_working_prints_each_percentage_once():
+    t = text("price", _hosted_price())
+    assert "Variation vs Base Price: 17.84%" in t and "0.1783" not in t
+    assert "10%; threshold crossed" in t and "/ 0.1" not in t
+
+
+def test_existing_orders_answer_given_as_a_sentence_is_not_slotted_into_one():
+    t = text("price", _hosted_price())
+    assert "shall be purchase orders" not in t
+    assert t.count("on or after 01.11.2026") == 1
+    short = text("price", _hosted_price(pre_orders="supplied at the prices prevailing on acceptance"))
+    assert ("Orders placed and accepted before 01.11.2026 shall be supplied at the prices prevailing "
+            "on acceptance. All orders accepted on or after 01.11.2026 shall be at the revised prices.") \
+        in short

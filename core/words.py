@@ -110,18 +110,50 @@ def house_words(value) -> str:
     return t
 
 
+_AMT_PLAIN = re.compile(r"(?i)\b(?:inr|rs)\b\.?|₹|/-|,|\s")
+_AMT_CUE = re.compile(r"(?i)(?:\binr\b|\brs\b\.?|₹)\s*(-?\d[\d,]*(?:\.\d+)?)")
+_AMT_GROUPED = re.compile(r"(?<![\d.,])(-?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?)(?![\d,])")
+_AMT_DATE = re.compile(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b")
+_AMT_FIGURE = re.compile(r"(?<![\w.,/])(-?\d+(?:\.\d+)?)(?![\d%]|\.\d)")
+_AMT_ANY = re.compile(r"(?<![\w.,/])(-?\d+(?:\.\d+)?)")
+_AMT_SCALE = re.compile(r"(?i)\s*(lakhs?|lacs?|crores?|cr\b\.?)")
+
+
 def to_float(value):
+    """The amount in a value: 224400, "2,24,400", "INR 2,24,400/-", or the first
+    figure in a sentence. Digits are never run together across words — the old
+    version read "124400 with 12% interest under Clause 7.4" as 12,44,00,127.40."""
     if value is None:
         return None
     if isinstance(value, (int, float)):
         return float(value)
-    s = re.sub(r"[^\d.\-]", "", str(value))
-    if s in ("", "-", "."):
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
+    s = str(value).strip()
+    plain = _AMT_PLAIN.sub("", s)
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", plain):
+        return float(plain)
+    # A sentence: the figure after INR/Rs/₹, else a comma-grouped figure, else
+    # the first bare number that is not part of a date or a percentage.
+    undated = _AMT_DATE.sub(" ", s)
+    for rx, text in ((_AMT_CUE, s), (_AMT_GROUPED, undated), (_AMT_FIGURE, undated),
+                     (_AMT_ANY, undated)):
+        m = rx.search(text)
+        if m:
+            try:
+                n = float(m.group(1).replace(",", ""))
+            except ValueError:
+                continue
+            sc = _AMT_SCALE.match(text, m.end())
+            if sc:
+                n = round(n * (1e7 if sc.group(1).lower().startswith("cr") else 1e5), 2)
+            return n
+    return None
+
+
+def is_plain_amount(value) -> bool:
+    """True when the value is just a figure, with nothing else said around it."""
+    if value is None or isinstance(value, (int, float)):
+        return True
+    return bool(re.fullmatch(r"-?\d+(?:\.\d+)?", _AMT_PLAIN.sub("", str(value)).rstrip(".")))
 
 
 def fmt_amount(value) -> str:

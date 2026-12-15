@@ -1438,19 +1438,22 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             dues_shown = (bool(dues_txt) and bool(net_digits)
                           and net_digits not in re.sub(r"[^\d]", "", wd_raw)
                           # "pay the said balance within 15 days" already demands it
-                          and not re.search(r"(?i)\b(?:pay|clear|remit)\b[^.\n;]{0,40}\b(?:balance|dues|"
-                                            r"amount|sum|outstanding)\b", wd_raw))
+                          # …and so does "pay to the Company all amounts due"
+                          and not re.search(r"(?i)\b(?:pay|clear|remit)\b[^.\n;]{0,40}\b(?:balance|dues?|"
+                                            r"amounts?|sums?|outstanding)\b", wd_raw))
             if dues_txt and dues_shown:
                 lead += (f" to pay the balance of {inr(net_)} ({to_words(net_)})" if net_ != owed
                          else f" to clear all outstanding dues of {M(case,'dues')}") + " and"
             wd_src = str(case.get("wind_down") or "")
-            if dep and re.search(r"appropriat\w+\s+of\s+the\s+security\s+deposit", wd_src, re.I):
+            # "appropriation of the security deposit" / "the Company may appropriate
+            # the security deposit under Clause 6.2"
+            _approp = r"appropriat\w*\s+(?:of\s+)?the\s+(?:said\s+)?security\s+deposit"
+            if dep and re.search(_approp, wd_src, re.I):
                 # already stated as its own paragraph above
                 wd_src = "\n".join(l for l in wd_src.split("\n")
-                                   if not re.search(r"appropriat\w+\s+of\s+the\s+security", l, re.I)) \
+                                   if not re.search(_approp, l, re.I)) \
                     if "\n" in wd_src else wd_src
-                items_ = [i for i in C.as_items(wd_src)
-                          if not re.search(r"appropriat\w+\s+of\s+the\s+security", i, re.I)]
+                items_ = [i for i in C.as_items(wd_src) if not re.search(_approp, i, re.I)]
                 wd_src = "\n".join(items_)
             if dep and owed and owed > dep:
                 # The deposit was appropriated in the paragraph above, so the
@@ -1466,12 +1469,20 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                     note(f"The wind-down asked for the full dues of {inr(owed)}, but the security deposit "
                          f"is appropriated against them, so it now asks for the balance of {inr(bal_)}. "
                          "Check this is what was meant.")
+            wd_effects: list[str] = []
             wlead, wsubs = C.fit_called_upon(wd_src, case, "wind_down", lead + " to",
-                                             lead_noun="Upon termination, the following shall apply")
+                                             lead_noun="Upon termination, the following shall apply",
+                                             effects=wd_effects)
             if wsubs:
                 li.append((wlead, dict(sub=[_frag(x) for x in wsubs])))
-            else:
-                li.append(wlead or lead + " to " + blank("wind-down obligations") + ".")
+            elif wlead:
+                li.append(wlead)
+            elif lead.endswith(" and"):
+                li.append(lead[:-4] + ".")      # the balance is still demanded
+            elif not wd_effects:
+                li.append(lead + " to " + blank("wind-down obligations") + ".")
+            if wd_effects:
+                li.append(C.effects_para(wd_effects, "termination"))
             owed2 = to_float(case.get("dues"))
             li.append("In case you fail to comply with the aforesaid"
                       + (f", and to pay the said sum of {inr(owed2 - (to_float(case.get('deposit_held')) or 0))}"
@@ -1529,12 +1540,18 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 if dues_txt and not re.search(re.escape(re.sub(r"[^\d]", "", dues_txt)[:6]),
                                               re.sub(r"[^\d]", "", wd_raw)):
                     lead += f" to clear outstanding dues of {M(case,'dues')} and"
+                wd_effects: list[str] = []
                 wlead, wsubs = C.fit_called_upon(case.get("wind_down"), case, "wind_down", lead + " to",
-                                                 lead_noun="Upon expiry, the following shall apply")
+                                                 lead_noun="Upon expiry, the following shall apply",
+                                                 effects=wd_effects)
                 if wsubs:
                     li.append((wlead, dict(sub=[_frag(x) for x in wsubs])))
                 elif wlead:
                     li.append(wlead)
+                elif lead.endswith(" and"):
+                    li.append(lead[:-4] + ".")
+                if wd_effects:
+                    li.append(C.effects_para(wd_effects, "expiry"))
             li.append("This notice is without prejudice to the Company’s rights and remedies, all of "
                       "which are expressly reserved.")
 
@@ -1626,7 +1643,14 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                       f"a revision in the prices of the Goods"
                       + (f", by {pct}%," if pct and not rows(case, "prices") else "")
                       + f" with effect from {D(case,'effective_date')}.")
-            working = [x for x in C.as_items(C.clean(case.get("price_working"))) if x.strip()]
+            def _one_pct(m):
+                # "17.84% / 0.178378378378378": the sheet's shown value and its
+                # raw cell value, both copied. Keep the percentage when the
+                # fraction is the same number.
+                p, f = float(m.group(1)), float(m.group(2))
+                return m.group(1) + "%" if abs(p / 100 - f) < 0.0051 else m.group(0)
+            working = [re.sub(r"(\d+(?:\.\d+)?)\s*%\s*/\s*(0?\.\d+)\b", _one_pct, x)
+                       for x in C.as_items(C.clean(case.get("price_working"))) if x.strip()]
             if working:
                 li.append(("The revision has been worked out as follows:",
                            dict(sub=[_frag(x) for x in C.punctuate(working, last=".")])))
@@ -1648,10 +1672,17 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             else:
                 li.append("The revised prices are as follows: " + blank("price table, or the overall % change"))
             pre = C.fit_inline(C.house_self(str(case.get("pre_orders") or "")))
-            li.append(f"Orders placed and accepted before {D(case,'effective_date')} shall be "
-                      + (pre or blank("treatment of pre-existing orders"))
-                      + f". All orders accepted on or after {D(case,'effective_date')} shall be at the "
-                        "revised prices.")
+            after_ = (f"All orders accepted on or after {D(case,'effective_date')} shall be at the "
+                      "revised prices.")
+            if pre and re.search(r"\b(?:shall|will|are\s+to|is\s+to)\b", pre, re.I):
+                # Already a whole statement ("Purchase orders accepted by CEAT
+                # before 01.11.2026 shall be supplied at …"): slotted after the
+                # lead it read "… shall be purchase orders accepted … shall be".
+                said = C.end_stop(C.cap_first(pre))
+                li.append(said + ("" if re.search(r"\bon\s+or\s+after\b", pre, re.I) else " " + after_))
+            else:
+                li.append(f"Orders placed and accepted before {D(case,'effective_date')} shall be "
+                          + (pre or blank("treatment of pre-existing orders")) + ". " + after_)
             li.append("All other terms and conditions of supply remain unchanged. This notice is without "
                       "prejudice to the Company’s rights, all of which are expressly reserved.")
 

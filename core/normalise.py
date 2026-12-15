@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .schema import MODES, QUESTIONS, TABLE_COLS, label
-from .words import iso, to_float
+from .words import iso, is_plain_amount, to_float
 
 # Every field that holds a date. Anything here that does not parse as a date
 # is not stored.
@@ -116,6 +116,8 @@ def mode(value) -> str:
     for m in MODES:
         if _squash(m) == _squash(s):
             return m
+    # "RPAD" is how a legal team writes registered post with acknowledgement due
+    s = re.sub(r"(?i)\br\.?\s?p\.?\s?a\.?\s?d\b\.?", "registered post A.D.", s)
     for rx, target in _MODE_ALIASES:
         if re.search(rx, s, re.I):
             return target
@@ -189,6 +191,10 @@ def normalise(kind: str, values: dict, case: dict | None = None) -> tuple[dict, 
                              "amount, so it was left out.")
                 continue
             out[k] = str(int(f)) if f == int(f) else f"{f:.2f}"
+            if not is_plain_amount(v):
+                notes.append(f"“{str(v)[:80]}” was read for {label(k).lower()}; only the figure "
+                             f"{out[k]} was kept. Anything else said there (interest, dates, "
+                             "clauses) belongs in the facts.")
             continue
         if k in CLAUSE_FIELDS:
             c = clause(v)

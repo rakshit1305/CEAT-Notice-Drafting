@@ -789,16 +789,29 @@ def narrative(kind: str, text: str) -> tuple[dict, dict, list]:
     # The whole phrase, not the first mode word found: "By Registered Post A.D.
     # and email" once came out as BY EMAIL.
     from .normalise import mode as _mode
+
+    def _to_next_label(s: str) -> str:
+        # Instructions written on one line — "Mode: By Speed Post and email.
+        # Signatory: …. Prior notices: None" — end each answer where the next
+        # "Label:" starts. "Mr. A. Verma" has no colon after it, so it stays whole.
+        return re.split(r"\.\s+(?=[A-Z][\w ]{1,30}\s*:)", s)[0]
+
     mm = re.search(r"\bmode(?:\s+of\s+(?:service|delivery|dispatch))?\s*[:\-–—]\s*([^\n]+)", t, re.I) or \
         re.search(r"\b((?:by|through|via)\s+(?:regist\w*\s+post|speed\s+post|courier|hand|e-?mail|"
                   r"whatsapp)[^\n;]*)", t, re.I)
     if mm:
-        put("mode", _mode(mm.group(1).strip().rstrip(".")))
+        put("mode", _mode(_to_next_label(mm.group(1)).strip().rstrip(".")))
+    # The date the notice carries is the sender's to choose; the hosted price
+    # run dated it today and then (rightly) refused it as too late.
+    md = re.search(r"\b(?:date\s+of\s+(?:the\s+)?notice|notice\s+date|notice\s+(?:to\s+be\s+)?dated)"
+                   r"\s*[:\-–—]?\s*(" + DATE_RX + r")", t, re.I)
+    if md:
+        put("notice_date", md.group(1))
     # Not _after(): "Mr. A. Verma" is full of full stops, so the line runs to
     # the end of the line and the trailing stop is trimmed afterwards.
     ms = re.search(r"\b(?:signator(?:y|ies)|signed by|to be signed by)\b\s*[:\-–—]?\s*([^\n]+)",
                    t, re.I)
-    sig = ms.group(1).strip().rstrip(".").strip() if ms else ""
+    sig = _to_next_label(ms.group(1)).strip().rstrip(".").strip() if ms else ""
     if re.search(r"\bauthori[sz]ed\s+to\s+sign|\bauthority\s+confirmed", sig, re.I):
         put("authority_confirmed", True)
     sig = re.sub(r"\s*\((?:[^)]*authori[sz]\w*[^)]*)\)", "", sig).strip(" ,.;")
