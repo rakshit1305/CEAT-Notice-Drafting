@@ -1141,6 +1141,16 @@ def effects_para(effects: list[str], event: str = "termination") -> str:
     return f"Further, upon {event}, {lower_first(body)}."
 
 
+# A second duty run onto the same line: "pay … (Clause 13.1(a)); refund to the
+# Company the entire credit … (Clause 7.4)" — the hosted tier-1 reading. Split
+# only where the semicolon opens a new duty, so "pay … within 15 days; failing
+# which interest runs" stays one item.
+_DUTY_SPLIT = re.compile(
+    r";\s+(?=(?:and\s+)?(?:to\s+)?(?:pay|refund|remove|return|cease|deliver|hand\s+over|surrender|"
+    r"submit|settle|transfer|stop|deposit|discontinue|destroy|furnish|provide|clear|remit|"
+    r"withdraw|desist|take\s+down|notify|not)\b)", re.I)
+
+
 def fit_called_upon(raw, case, slot: str, lead: str, lead_noun: str = "",
                     effects: list | None = None) -> tuple[str, list[str]]:
     """'Upon termination/expiry, you are called upon to ___.' — wind-down items.
@@ -1157,7 +1167,9 @@ def fit_called_upon(raw, case, slot: str, lead: str, lead_noun: str = "",
     if not t:
         return "", []
     items = []
-    for i in as_items(t):
+    parts = [p for i in as_items(t) for p in _DUTY_SPLIT.split(i)]
+    for i in parts:
+        i = re.sub(r"^and\s+", "", strip_end(i.strip()), flags=re.I)
         txt, eff = _wind_item(re.sub(r"^to\s+", "", i, flags=re.I))
         if not txt:
             continue

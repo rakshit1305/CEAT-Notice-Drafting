@@ -737,6 +737,29 @@ def test_termination_wind_down_reads_as_the_dealers_obligations():
     assert "(f) and" not in t and "dealer’s access" not in t.lower()
 
 
+def test_two_duties_on_one_wind_down_line_become_two_items():
+    # Hosted, read by ceat-tier1: item (a) was "pay … all amounts due … (Clause
+    # 13.1(a)); refund to the Company the entire credit … (Clause 7.4);".
+    wd = ("Pay to the Company all amounts due, including refunds under Clause 7.4, within 15 "
+          "(fifteen) days of termination (Clause 13.1(a)); refund to the Company the entire credit "
+          "passed against false, inflated or fraudulent warranty claims, together with interest at "
+          "12% (twelve per cent) per annum from the date of such credit (Clause 7.4).\n"
+          "Remove all signage, fascia and display material bearing the Company's trademarks within "
+          "7 (seven) days (Clause 13.1(b)).\n"
+          "Forthwith cease all use of the Company's trademarks and trade name (Clause 13.1(d)).\n"
+          "Not hold yourself out as an authorised dealer of the Company (Clause 13.1(e)).")
+    t = text("termination", _hosted_termination(wind_down=wd))
+    assert "(a) pay to the Company all amounts due" in t
+    assert "(b) refund to the Company the entire credit" in t
+    assert "13.1(a)); refund" not in t
+    assert "(e) not hold yourself out" in t
+    # a semicolon that does not open a new duty stays inside its item
+    lead, items = C.fit_called_upon("pay the balance within 15 days; failing which interest "
+                                    "shall run at 12% per annum\nreturn the dealer board",
+                                    {}, "wind_down", "Upon termination, you are called upon to")
+    assert len(items) == 2 and "; failing which interest" in items[0]
+
+
 def test_dues_already_net_of_the_deposit_are_flagged():
     r = validate("termination", _hosted_termination(dues="124400"))
     assert any(sev == "crit" and "deducted twice" in msg for sev, msg in r.flags)
