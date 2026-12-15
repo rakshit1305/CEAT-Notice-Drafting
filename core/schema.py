@@ -314,6 +314,12 @@ _PRIOR_DET = Q("prior_det", "The earlier notice — its date, what it covered, a
 _JUR = Q("jur", "Where would CEAT file if this isn't resolved?", ["jurisdiction"], kind="text",
          hint="Left blank, the jurisdiction paragraph is left out entirely — never invented.",
          ph="e.g. Mumbai")
+# The recovery reference file defaults the place to CEAT's registered office,
+# so a blank does not drop the paragraph there (draft.py fills it in).
+_JUR_RECOVERY = Q("jur", "Where would CEAT file if this isn't resolved?", ["jurisdiction"], kind="text",
+                  hint="Left blank, the notice names the courts at Mumbai (CEAT's registered office), "
+                       "as the recovery template directs.",
+                  ph="e.g. Mumbai")
 
 # Standard on every notice that demands money. The offer is a settlement made
 # without prejudice, not a reduction of the debt — the wording in the reference
@@ -368,7 +374,7 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("tax", "Is the outstanding tax-inclusive? If so, the principal and the GST split.",
           ["principal", "tax"],
           ph="e.g. principal INR 7,13,686.44 and GST INR 1,28,463.56 — leave blank to omit the paragraph"),
-        _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
+        _DISCOUNT, _JUR_RECOVERY, _PRIOR, _PRIOR_DET] + _SEND,
 
     "consumer": [
         Q("incoming", "Paste the incoming consumer notice, or attach it.", ["incoming"],

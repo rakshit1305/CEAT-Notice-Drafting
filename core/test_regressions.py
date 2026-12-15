@@ -935,6 +935,20 @@ def test_open_items_are_only_the_blanks_the_notice_shows():
     assert "Signatory" in r.open_items and "[● signatory]" in text("recovery", case)
 
 
+@pytest.mark.parametrize("kind", ["recovery", "s138"])
+def test_jurisdiction_hint_says_what_a_blank_does(kind):
+    # Hosted recovery: the hint said a blank leaves the paragraph out, while
+    # the notice named the courts at Mumbai.
+    from core.schema import questions
+    hint = next(q.hint for q in questions(kind) if q.id == "jur")
+    case = copy.deepcopy({"recovery": RECOVERY_FIXED, "s138": S138_FIXED}[kind])
+    case["jurisdiction"] = ""
+    if "jurisdiction of the courts at" in text(kind, case):
+        assert "left out" not in hint and "courts at Mumbai" in hint
+    else:
+        assert "left out entirely" in hint
+
+
 @pytest.mark.parametrize("kind", ["recovery", "consumer", "breach", "termination", "fm",
                                   "renewal", "price", "s138"])
 def test_each_open_item_is_a_blank_and_each_left_out_one_is_not(kind):
