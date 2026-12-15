@@ -344,10 +344,11 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
                      low) and not re.search(r"\bnot\b[^.]{0,20}authoris", low):
             v["authority_confirmed"] = True
 
-    elif qid == "prior":
-        if re.match(r"\s*(?:no\b|none\b|nil\b)", low):
+    elif qid in ("prior", "prior_det"):
+        if qid == "prior" and re.match(r"\s*(?:no\b|none\b|nil\b)", low):
             v["prior"] = "No"
-        elif re.match(r"\s*(?:yes\b|y\b)", low):
+        elif qid == "prior_det" or re.match(r"\s*(?:yes\b|y\b)", low):
+            # the details box is asked only once "Yes" is picked
             v["prior"] = "Yes"
             ds = find_dates(t)
             if ds:

@@ -36,7 +36,7 @@ def party_of(kind: str, case: dict) -> str:
 def open_matters(user_id: int) -> dict[str, dict]:
     """notice type -> the matter this person last worked on and has not cleared."""
     rows = DB.q(
-        "SELECT DISTINCT ON (notice_type) id, notice_type, case_json, status"
+        "SELECT DISTINCT ON (notice_type) id, notice_type, case_json, status, updated_at"
         "  FROM matters WHERE created_by = %s AND status <> 'closed'"
         " ORDER BY notice_type, updated_at DESC", (user_id,))
     return {r["notice_type"]: r for r in rows}

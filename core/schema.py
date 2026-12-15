@@ -23,6 +23,12 @@ class Q:
     attach: bool = False                 # show the inline uploader
     rows: int = 3
     table: str = ""                      # for kind == "table"
+    # Shown only when this returns True for the case — the details of an
+    # earlier notice are asked once "Yes" is picked, not of everyone.
+    when: object = None
+
+    def applies(self, case: dict) -> bool:
+        return self.when is None or bool(self.when(case))
 
 
 MODES = ["BY SPEED POST",
@@ -296,9 +302,15 @@ _SEND = [
            "the signature.",
       ph="e.g. Ref. CEAT/LEGAL/BP/2026/044; Encl.: Schedule of claims"),
 ]
-_PRIOR = Q("prior", "Has a notice already gone to this party on this matter?",
-           ["prior", "prior_date", "prior_ref", "current_instrument"],
-           ph="e.g. no. Or: yes, notice dated 02.05.2026 covering cheque 004401 — this one covers only cheque 004512.")
+def _yes(key: str):
+    return lambda case: str(case.get(key) or "").strip().lower().startswith("y")
+
+
+_PRIOR = Q("prior", "Has a notice already gone to this party on this matter?", ["prior"],
+           kind="chips", options=[("No", "No"), ("Yes", "Yes"), ("Don't know", "Don't know")])
+_PRIOR_DET = Q("prior_det", "The earlier notice — its date, what it covered, and what this one covers",
+               ["prior_date", "prior_ref", "current_instrument"], when=_yes("prior"),
+               ph="e.g. notice dated 02.05.2026 covering cheque 004401 — this one covers only cheque 004512.")
 _JUR = Q("jur", "Where would CEAT file if this isn't resolved?", ["jurisdiction"], kind="text",
          hint="Left blank, the jurisdiction paragraph is left out entirely — never invented.",
          ph="e.g. Mumbai")
@@ -336,7 +348,7 @@ QUESTIONS: dict[str, list[Q]] = {
                "it bounced — never the invoice total. State any payment as an amount and a date.",
           ph="e.g. no part-payments; INR 7,50,400 demanded in full. "
              "Or: INR 50,000 received on 25.06.2026; balance INR 7,00,400 demanded."),
-        _JUR, _PRIOR] + _SEND,
+        _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "recovery": _PARTY + [
         Q("dealing", "What is the dealing — how did the relationship arise?", ["relationship"],
@@ -356,7 +368,7 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("tax", "Is the outstanding tax-inclusive? If so, the principal and the GST split.",
           ["principal", "tax"],
           ph="e.g. principal INR 7,13,686.44 and GST INR 1,28,463.56 — leave blank to omit the paragraph"),
-        _DISCOUNT, _JUR, _PRIOR] + _SEND,
+        _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "consumer": [
         Q("incoming", "Paste the incoming consumer notice, or attach it.", ["incoming"],
@@ -413,7 +425,7 @@ QUESTIONS: dict[str, list[Q]] = {
                    ("30 (THIRTY) days", "30 days")]),
         Q("conseq", "What happens if they don't?", ["consequences"],
           ph="e.g. terminate the Agreement and initiate proceedings for recovery of dues and losses"),
-        _DISCOUNT, _PRIOR] + _SEND,
+        _DISCOUNT, _PRIOR, _PRIOR_DET] + _SEND,
 
     "termination": _PARTY + [
         Q("agr", "Which agreement is being terminated, what does it govern, and under which clause?",
@@ -429,19 +441,22 @@ QUESTIONS: dict[str, list[Q]] = {
                "given above. Writing 'under Clause 7.2' here keeps the two apart in the notice.",
           ph="e.g. under Clause 7.2, required to clear dues within 30 days; cure notice 02.06.2026, "
              "lapsed 17.06.2026, still unpaid"),
-        Q("eff", "Effective from what date?", ["effective_date"], kind="date"),
+        Q("receipt", "Does termination take effect when this notice is received?",
+          ["effect_on_receipt"], kind="chips",
+          options=[("Yes", "Yes — on receipt"), ("No", "No — from a date the notice states")],
+          hint="Most agreements make termination effective when the notice is received, not on a "
+               "date you choose."),
+        Q("eff", "Effective from what date?", ["effective_date"], kind="date",
+          when=lambda c: not _yes("effect_on_receipt")(c)),
         Q("sched", "The particulars, item by item, if you have them", ["schedule"], attach=True,
           hint="One line per claim or invoice: reference | date | amount | what was found. These "
                "are the evidence for the notice and are annexed as a Schedule.",
           ph="CLM/2026/0412 | 14.02.2026 | 12,300 | serial number buffed and re-embossed"),
-        Q("deposit", "Do you hold a security deposit, and does termination take effect on receipt?",
-          ["deposit_held", "effect_on_receipt"],
-          hint="Most agreements make termination effective when the notice is received, not on a "
-               "date you choose.",
-          ph="e.g. security deposit of INR 1,00,000 held; termination to take effect on receipt"),
+        Q("deposit", "Do you hold a security deposit, and how much?", ["deposit_held"],
+          ph="e.g. security deposit of INR 1,00,000 held"),
         Q("wind", "What must they do on the way out — dues, stock, signage?", ["wind_down", "dues"],
           ph="e.g. clear dues of INR 3,20,000, return Company property and stock, cease use of CEAT marks"),
-        _DISCOUNT, _PRIOR] + _SEND,
+        _DISCOUNT, _PRIOR, _PRIOR_DET] + _SEND,
 
     "renewal": _PARTY + [
         Q("agr", "Which agreement, when does it expire, and which clause governs renewal?",
@@ -455,9 +470,15 @@ QUESTIONS: dict[str, list[Q]] = {
     ] + _SEND,
 
     "fm": _PARTY + [
+        Q("dir", "Is CEAT invoking force majeure, or replying to the other side's notice?",
+          ["direction"], kind="chips",
+          options=[("Invoking", "CEAT is invoking it"),
+                   ("Responding", "The other side invoked it — CEAT is replying")],
+          hint="This notice type drafts CEAT's own force majeure notice. A reply to the other "
+               "side's notice is a different letter, drafted under Generic."),
         Q("agr", "Which agreement, and which force majeure clause?",
-          ["agreement_name", "agreement_date", "clause_no", "direction"], attach=True,
-          ph="e.g. Supply Agreement dated 11.09.2024; force majeure at Clause 14. CEAT is invoking it."),
+          ["agreement_name", "agreement_date", "clause_no"], attach=True,
+          ph="e.g. Supply Agreement dated 11.09.2024; force majeure at Clause 14"),
         Q("event", "What happened, and when did it start?", ["fm_event", "fm_date"], attach=True,
           ph="e.g. flooding at the Nashik facility from 10.08.2026 following an evacuation order"),
         Q("impact", "What can't be performed, for how long, and what is being done about it?",
@@ -532,7 +553,7 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("conseq", "What will CEAT do if they don't?", ["consequences"],
           ph="e.g. initiate civil and criminal proceedings including for a permanent injunction, "
              "delivery-up and destruction of infringing material, and damages"),
-        _JUR, _PRIOR] + _SEND,
+        _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "generic": [
         Q("title", "What is this notice called?", ["gen_title"], kind="text",
@@ -556,7 +577,7 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. 15 (FIFTEEN) days, or a date"),
         Q("conseq", "And if they don't?", ["gen_consequences"], rows=3,
           ph="e.g. initiate appropriate legal proceedings for recovery of the said sum"),
-        _JUR, _PRIOR] + _SEND,
+        _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 }
 
 

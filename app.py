@@ -534,6 +534,13 @@ def _load_matters(user: dict):
         # "press the button to re-check it" — the same as restoring from History.
         ss.drafted[k] = False
     ss.report, ss.history = {}, []
+    # Open on the type last worked on, not on Section 138 every time: the
+    # matter touched most recently is the one the person was in.
+    last = max((m for k, m in had.items() if k in TYPES and m.get("updated_at")),
+               key=lambda m: m["updated_at"], default=None)
+    if last:
+        ss.kind = last["notice_type"]
+        ss.pop("kind_radio", None)          # the type list is drawn from `kind`
     ss["_loaded_for"] = user["id"]
 
 
@@ -707,6 +714,10 @@ def readiness():
     crit_keys = set(CRITICAL.get(KIND, []))
     rows = []
     for q in QS:
+        # A question that does not apply (the earlier notice's details, when
+        # none has gone) is neither shown nor counted as open.
+        if not q.applies(CASE):
+            continue
         keys = [k for k in q.fills if not k.startswith("_")]
         filled = [k for k in keys if is_filled(CASE, k)]
         state = "done" if keys and len(filled) == len(keys) else ("part" if filled else "open")
@@ -714,6 +725,15 @@ def readiness():
                          crit=bool(crit_keys & set(keys)), state=state))
     answered = sum(1 for r in rows if r["state"] == "done")
     return rows, answered, int(round(100 * answered / max(len(rows), 1)))
+
+
+def _row(q) -> dict:
+    """One question as readiness() would list it, for a question that has
+    only just come to apply in this run."""
+    keys = [k for k in q.fills if not k.startswith("_")]
+    filled = [k for k in keys if is_filled(CASE, k)]
+    return dict(q=q, keys=keys, filled=filled, crit=bool(set(CRITICAL.get(KIND, [])) & set(keys)),
+                state="done" if keys and len(filled) == len(keys) else ("part" if filled else "open"))
 
 
 ROWS, ANSWERED, PCT = readiness()
@@ -1344,7 +1364,7 @@ _CARRY = ["noticee_type", "noticee_name", "noticee_address", "firm_name", "direc
           "attn_name", "attn_desig", "email", "dealer_code", "jurisdiction",
           "prior", "prior_date", "prior_ref", "current_instrument", "mode",
           "signatory_name", "signatory_desig", "authority_confirmed", "notice_date",
-          "extra_notes", "_raw_addr", "_raw_prior", "_raw_extra"]
+          "extra_notes", "_raw_addr", "_raw_prior", "_raw_prior_det", "_raw_extra"]
 
 
 def _generic_text(case: dict, docs: dict) -> list[str]:
@@ -1498,18 +1518,28 @@ with left:
                     unsafe_allow_html=True)
 
     mode = st.session_state.qfilter
-    shown = [r for r in ROWS
-             if mode == "Everything"
-             or (mode == "Not yet answered" and r["state"] != "done")
-             or (mode == "Essential only" and r["crit"])]
+    # Every question, in order; whether it applies is decided as it is reached,
+    # so picking "Yes" above brings the follow-up question up in the same run.
+    by_id = {r["q"].id: r for r in ROWS}
 
-    if not shown:
+    def _wanted(r):
+        return (mode == "Everything" or (mode == "Not yet answered" and r["state"] != "done")
+                or (mode == "Essential only" and r["crit"]))
+
+    n_shown = 0
+    for q in QS:
+        if not q.applies(CASE):
+            continue
+        r = by_id.get(q.id) or _row(q)
+        if not _wanted(r):
+            continue
+        n_shown += 1
+        with st.container(border=True, key=f"glass_q_{KIND}_{q.id}"):
+            ask(r)
+
+    if not n_shown:
         st.success("Nothing left under this filter." if mode != "Everything"
                    else "No questions for this type.", icon="✅")
-
-    for r in shown:
-        with st.container(border=True, key=f"glass_q_{KIND}_{r['q'].id}"):
-            ask(r)
 
     narrative_box()
 
@@ -1636,6 +1666,10 @@ with right:
             if rep.open_items:
                 st.warning("Open and shown as [● …] in the notice, nothing assumed: "
                            + "; ".join(rep.open_items), icon="⚪")
+            if getattr(rep, "left_out", None):
+                st.info("Not given, so the notice leaves these out, or uses the template's "
+                        "default where it has one (the review notes say which): "
+                        + "; ".join(rep.left_out), icon="➖")
 
             if editing:
                 pieces = DRAFT.editable(KIND, CASE)

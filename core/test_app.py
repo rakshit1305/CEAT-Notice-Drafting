@@ -304,18 +304,21 @@ class _FakeStore:
 
     def __init__(self):
         self.matters: dict[int, dict] = {}
+        self.clock = 0
 
     def open_matters(self, user_id):
         out = {}
         for mid, m in sorted(self.matters.items()):
             if m["by"] == user_id and m["status"] != "closed":
-                out[m["kind"]] = dict(id=mid, notice_type=m["kind"],
+                out[m["kind"]] = dict(id=mid, notice_type=m["kind"], updated_at=m["at"],
                                       case_json=json.loads(m["json"]), status=m["status"])
         return out
 
     def save_matter(self, matter_id, kind, case, status, user_id):
         mid = matter_id or len(self.matters) + 1
-        self.matters[mid] = dict(kind=kind, json=DB.jdump(case), status=status, by=user_id)
+        self.clock += 1
+        self.matters[mid] = dict(kind=kind, json=DB.jdump(case), status=status, by=user_id,
+                                 at=self.clock)
         return mid
 
 
@@ -343,13 +346,45 @@ def test_a_matter_in_progress_comes_back_after_signing_in_again(monkeypatch):
     at.text_area(key="w_termination_extra").input("Dealer asked for time.").run()
     assert not errors(at)
 
-    # a new browser session for the same person
+    # a new browser session for the same person opens where they left off —
+    # not on Section 138, which is first in the list
     back = AppTest.from_file(APP, default_timeout=60)
     back.session_state["_token"] = "t"
     back.run()
-    back.radio(key="kind_radio").set_value("termination").run()
+    assert back.session_state["kind"] == "termination"
+    assert back.radio(key="kind_radio").value == "termination"
     case = back.session_state["case"]["termination"]
     assert case["ground"] == "Breach"
     assert case["extra_notes"] == "Dealer asked for time."
     assert back.radio(key="w_termination_ground").value == "Breach"
     assert back.text_area(key="w_termination_extra").value == "Dealer asked for time."
+
+
+# ------------------------------------------------------------ pick lists ---
+def test_earlier_notice_is_a_pick_list_and_its_details_follow_yes():
+    at = start("recovery")
+    assert at.radio(key="w_recovery_prior").value == "No"
+    assert not any(t.key == "w_recovery_prior_det" for t in at.text_area)
+    at.radio(key="w_recovery_prior").set_value("Yes").run()
+    # the details box comes up in the same run, not one interaction later
+    assert any(t.key == "w_recovery_prior_det" for t in at.text_area)
+    assert at.session_state["case"]["recovery"]["prior"] == "Yes"
+    assert not errors(at)
+
+
+def test_termination_on_receipt_is_a_pick_list_and_hides_the_effective_date():
+    at = start("termination")
+    assert any(d.key == "w_termination_eff" for d in at.date_input)
+    at.radio(key="w_termination_receipt").set_value("Yes").run()
+    assert at.session_state["case"]["termination"]["effect_on_receipt"] == "Yes"
+    assert not any(d.key == "w_termination_eff" for d in at.date_input)
+    assert not errors(at)
+
+
+def test_force_majeure_direction_is_a_pick_list():
+    at = start("fm")
+    assert at.radio(key="w_fm_dir").options == ["CEAT is invoking it",
+                                                "The other side invoked it — CEAT is replying"]
+    at.radio(key="w_fm_dir").set_value("Responding").run()
+    assert at.session_state["case"]["fm"]["direction"] == "Responding"
+    assert not errors(at)

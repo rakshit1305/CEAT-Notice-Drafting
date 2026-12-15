@@ -55,10 +55,19 @@ def _prompt(kind: str, case: dict, docs: list[Doc]) -> str:
              if not k.startswith("_") and k not in soft and v not in (None, "", [], {})}
     wanted = [k for k in SCALAR_KEYS] + list(TABLE_COLS)
 
+    focus = [str(case.get(k) or "") for k in ("noticee_name", "firm_name", "dealer_code")]
+    if not any(f.strip() for f in focus):
+        # Nobody has typed the noticee yet. A ledger of every dealer is then
+        # cut to the rows of whoever the other attachments and the
+        # instructions name, instead of being sent from the top until it is
+        # cut off.
+        said = " ".join([str(case.get("_narrative") or "")]
+                        + [str(v or "") for k, v in case.items() if str(k).startswith("_raw_")]
+                        + [d.text or "" for d in docs if d.kind == "text"])
+        focus = [p for d in docs if d.kind == "tables" for p in d.parties_named_in(said)]
     doc_blocks = []
     for d in docs:
         if d.kind in ("tables", "text"):
-            focus = [str(case.get(k) or "") for k in ("noticee_name", "firm_name", "dealer_code")]
             doc_blocks.append(f"===== DOCUMENT: {d.name} =====\n{d.as_prompt(focus)}")
     documents = "\n\n".join(doc_blocks) or "(no readable documents attached)"
 
@@ -713,6 +722,31 @@ def deterministic(kind: str, case: dict, docs: list[Doc]) -> Found:
             if adt:
                 out.values["agreement_date"] = adt
                 out.evidence["agreement_date"] = f"{d.name}: date of execution"
+            if is_agr and kind in _CONTRACT_KINDS:
+                # The other party, their address and the agreement's own title
+                # are in its opening paragraphs; without a model they were left
+                # for the user to type out of the same document.
+                for k, v in _agreement_party(t).items():
+                    if v and not out.values.get(k):
+                        out.values[k] = v
+                        out.evidence[k] = f"{d.name}: the parties to the agreement"
+                title = next((ln.strip() for ln in t.splitlines()[:5] if ln.strip()), "")
+                if (re.fullmatch(r"[A-Z][A-Z &/,-]{2,80}", title)
+                        and re.search(r"\b(?:AGREEMENT|CONTRACT)\b", title)):
+                    small = {"for", "of", "the", "and", "to", "in", "on", "with"}
+                    words = title.lower().split()
+                    out.values.setdefault("agreement_name", " ".join(
+                        w if i and w in small else w[:1].upper() + w[1:] for i, w in enumerate(words)))
+                    out.evidence.setdefault("agreement_name", f"{d.name}: its title")
+            code = re.search(r"\bDealer\s+Code\s*(?:No\.?)?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{3,}[A-Z0-9])", t)
+            if code:
+                out.values.setdefault("dealer_code", code.group(1))
+                out.evidence.setdefault("dealer_code", d.name)
+            if kind == "termination":
+                dep = re.search(r"(?i)security\s+deposit\b[^.\n]{0,40}?(?:INR|Rs\.?|₹)\s*(\d[\d,]*(?:\.\d+)?)", t)
+                if dep and to_float(dep.group(1)):
+                    out.values.setdefault("deposit_held", str(to_float(dep.group(1))).rstrip("0").rstrip("."))
+                    out.evidence.setdefault("deposit_held", f"{d.name}: “{' '.join(dep.group(0).split())[:80]}”")
             if kind == "consumer" and len(t) > 200:
                 out.values.setdefault("incoming", t)
                 out.evidence.setdefault("incoming", d.name)
@@ -735,6 +769,8 @@ def deterministic(kind: str, case: dict, docs: list[Doc]) -> Found:
     return out
 
 
+_CONTRACT_KINDS = ("breach", "termination", "renewal", "fm", "price")
+
 # Which clause each contract notice turns on, found by its heading in the
 # agreement: (pattern, plain name, take the first sub-clause?).
 _CLAUSE_CUE = {
@@ -745,6 +781,53 @@ _CLAUSE_CUE = {
 }
 _MONTHS = ("january|february|march|april|may|june|july|august|september|october|november|december|"
            "jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec")
+
+
+# The other party, as an agreement's opening names it:
+#   BY AND BETWEEN / CEAT LIMITED, … of the ONE PART; / AND /
+#   MR. X, … sole proprietor of M/s Y … at <address> (hereinafter the “Dealer” …)
+_BETWEEN = re.compile(r"(?i)\bby\s+and\s+between\b|\bbetween\b")
+_AND_LINE = re.compile(r"(?m)^\s*AND\s*$")
+_COMPANY = re.compile(r"(?i)\b(?:private\s+limited|pvt\.?\s+ltd|limited|ltd|llp)\b")
+def _caps(t: str) -> str:
+    """MR. VENKATA RAJESH REDDY -> Mr. Venkata Rajesh Reddy; mixed case is left alone."""
+    return t if t != t.upper() else " ".join(w[:1] + w[1:].lower() for w in t.split())
+
+
+def _agreement_party(text: str) -> dict:
+    """Name, firm and address of the party opposite CEAT in an agreement's
+    opening — what a model would read first, read without one."""
+    m = _BETWEEN.search(text[:4000])
+    if not m:
+        return {}
+    a = _AND_LINE.search(text, m.end())
+    if not a or a.start() - m.end() > 2500:
+        return {}
+    block = text[a.end():a.end() + 1200]
+    block = re.split(r"\(\s*hereinafter|\bhereinafter\b|\bof\s+the\s+other\s+part\b", block, flags=re.I)[0]
+    block = " ".join(block.split()).strip(" ,;")
+    if not block or re.match(r"(?i)ceat\b", block):
+        return {}
+    out = {}
+    name = block.split(",")[0].strip()
+    if not (3 <= len(name) <= 90):
+        return {}
+    if _COMPANY.search(name):
+        out["noticee_name"] = name
+        ad = re.search(r"(?i)\b(?:registered\s+office|office)\s+at\s+(.+)$", block)
+    else:
+        out["noticee_name"] = _caps(name)
+        firm = re.search(r"(?i)\bproprietor\w*\s+of\s+(M/s\.?\s+[^,(]+?)\s*(?:\(|,|\bat\b)", block)
+        if firm:
+            out["firm_name"] = firm.group(1).strip()
+        ad = re.search(r"\bat\s+((?=[A-Z0-9]).+)$", block[len(name):])
+    if ad:
+        addr = re.split(r"(?i),?\s*\b(?:represented\s+(?:herein\s+)?by|acting\s+(?:herein\s+)?"
+                        r"(?:by|through)|through\s+its)\b",
+                        ad.group(1))[0].strip(" ,;.")
+        if 10 <= len(addr) <= 250:
+            out["noticee_address"] = addr
+    return out
 
 
 def _is_agreement(name: str, text: str) -> bool:

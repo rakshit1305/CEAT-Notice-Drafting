@@ -36,7 +36,8 @@ class Report:
     blockers: list = field(default_factory=list)   # stop the draft
     flags: list = field(default_factory=list)      # (severity, text) — travel with it
     checks: list = field(default_factory=list)
-    open_items: list = field(default_factory=list) # render as [● ...]
+    open_items: list = field(default_factory=list) # empty, and shown in the notice as [● ...]
+    left_out: list = field(default_factory=list)   # empty, and the notice leaves it out or uses a default
     annexures: list = field(default_factory=list)
     skill_checklist: list = field(default_factory=list)  # verbatim from SKILL.md/references
     blanks: list = field(default_factory=list)     # [● …] still in the notice — no clean download
@@ -125,6 +126,17 @@ def missing_critical(kind: str, case: dict) -> list[str]:
 
 def missing_optional(kind: str, case: dict) -> list[str]:
     """Everything the reference file wants that is still empty and not critical."""
+    return [label(k) for k in missing_optional_keys(kind, case)]
+
+
+# How the notice words the blank for a field, where that is not the field's own
+# label: an empty "facts" prints as [● what happened], not [● facts].
+BLANK_AS = {"paras": "para-wise responses", "consequences": "consequences",
+            "facts": "what happened", "confirm_by": "confirm-by date",
+            "pre_orders": "treatment of pre-existing orders", "invoices": "invoice particulars"}
+
+
+def missing_optional_keys(kind: str, case: dict) -> list[str]:
     case = effective(kind, case)
     crit = set(CRITICAL.get(kind, []))
     wanted = {
@@ -145,7 +157,7 @@ def missing_optional(kind: str, case: dict) -> list[str]:
         "price": ["reason", "clause_no", "pre_orders", "agreement_date",
                   "mode", "signatory_name", "notice_date"],
     }.get(kind, [])
-    return [label(k) for k in wanted if k not in crit and not is_filled(case, k)]
+    return [k for k in wanted if k not in crit and not is_filled(case, k)]
 
 
 def validate(kind: str, case: dict, docs=None) -> Report:
@@ -174,8 +186,22 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     # ---- 1. critical gaps stop the draft ---------------------------------
     for m in missing_critical(kind, case):
         r.blockers.append(f"{m} — the notice cannot state this without it, and it will not be invented.")
+    if kind == "fm" and str(case.get("direction") or "").strip().lower().startswith("respond"):
+        # The force majeure template is CEAT invoking the clause. A reply to the
+        # other side's notice drafted from it would go out as an invocation.
+        r.blockers.append("This is a reply to the other side's force majeure notice. This notice type "
+                          "drafts CEAT's own force majeure notice only, so it would go out as an "
+                          "invocation. Draft the reply under Generic, or change the answer to "
+                          "“CEAT is invoking it”.")
 
-    r.open_items = missing_optional(kind, case)
+    # Said as the notice has it. An empty field the builder fills by the
+    # template's own rule (recovery: the courts at the registered office) or
+    # leaves out was reported as "shown as [● …], nothing assumed" — a blank
+    # that was not there. Only a blank actually in the notice is called one.
+    low = (draft_text or "").lower()
+    for k in missing_optional_keys(kind, case):
+        shown = not draft_text or f"[● {BLANK_AS.get(k, label(k).lower())}" in low
+        (r.open_items if shown else r.left_out).append(label(k))
 
     # ---- 2. tier ---------------------------------------------------------
     if not ref.approved:

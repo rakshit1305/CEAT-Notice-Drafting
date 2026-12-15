@@ -46,6 +46,10 @@ _SYNONYMS = {
         (r"compan|pvt|private\s+limited|\bltd\b|limited|director|llp|corporat", "Company + directors"),
         (r"individual|proprietor|sole|person|propriet", "Individual / sole proprietor"),
     ],
+    "direction": [
+        (r"respon|repl|other\s+(?:side|party)|their\s+notice|counterparty", "Responding"),
+        (r"invok|declar|ceat|company", "Invoking"),
+    ],
     "ground": [
         (r"breach|default|fraud|misconduct|violat", "Breach"),
         (r"convenien|without\s+cause", "Convenience"),
@@ -219,7 +223,9 @@ def normalise(kind: str, values: dict, case: dict | None = None) -> tuple[dict, 
             yn = yes_no(v)
             if yn:
                 out[k] = yn
-            continue
+                continue
+            if k not in opts:            # "Don't know" is an option for an earlier notice
+                continue
         if k in opts:
             c = choice(k, v, opts[k])
             if c:

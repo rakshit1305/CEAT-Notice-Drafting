@@ -163,6 +163,55 @@ class Doc:
         self.focused = (n_kept, n_all)
         return "\n".join(out)
 
+    _PARTY_HEAD = re.compile(r"(?i)\b(?:customer|cust|party|dealer|debtor|distributor|buyer|"
+                             r"account|client)\b|^\s*name\s*$")
+    _NOT_PARTY_HEAD = re.compile(r"(?i)contact|person|city|state|gst|pan\b|phone|mobile|e-?mail|"
+                                 r"address|invoice|constitution|type|group|region|zone|branch")
+    _CODE_HEAD = re.compile(r"(?i)\b(?:code|id|no)\b")
+
+    def parties_named_in(self, text: str) -> list[str]:
+        """The counterparties of this sheet that `text` names.
+
+        A ledger of every dealer is too long to send whole, and it is cut down
+        to the noticee's rows by name. Before anyone has typed the name, that
+        name is still in the other attachments — "Noticee No. 1: M/s Highway
+        Auto Spares Private Limited" — so the sheet's own party names are
+        looked for there. Without this the model was sent whichever dealers
+        came first in the file.
+        """
+        low = " ".join(str(text or "").lower().split())
+        if self.kind != "tables" or not low:
+            return []
+        names, codes = [], []
+        for t in self.tables:
+            rows = [["" if c is None else str(c).strip() for c in r] for r in t["rows"][:MAX_SHEET_ROWS]]
+            hi = next((i for i, r in enumerate(rows[:15])
+                       if sum(1 for c in r if c) >= 3
+                       and any(self._PARTY_HEAD.search(c) and not self._NOT_PARTY_HEAD.search(c)
+                               for c in r)), None)
+            if hi is None:
+                continue
+            head = rows[hi]
+            party = [j for j, c in enumerate(head)
+                     if self._PARTY_HEAD.search(c) and not self._NOT_PARTY_HEAD.search(c)]
+            for j in party:
+                is_code = bool(self._CODE_HEAD.search(head[j]))
+                for v in dict.fromkeys(r[j] for r in rows[hi + 1:] if j < len(r) and r[j]):
+                    if is_code:
+                        if re.search(r"\d", v) and len(v) >= 4 and re.search(
+                                rf"(?<![\w/-]){re.escape(v.lower())}(?![\w/-])", low):
+                            codes.append(v)
+                        continue
+                    sig = [w for w in re.findall(r"[a-z]{3,}", v.lower()) if w not in self._GENERIC]
+                    if not sig or (len(sig) == 1 and len(sig[0]) < 5):
+                        continue
+                    if all(re.search(rf"\b{re.escape(w)}\b", low) for w in sig):
+                        names.append(v)
+        # One counterparty, or a few; a text that names half the ledger
+        # identifies nobody.
+        names = list(dict.fromkeys(names))
+        return (names if len(names) <= 3 else []) + list(dict.fromkeys(codes))[:3]
+
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]

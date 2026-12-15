@@ -917,3 +917,109 @@ def test_obligation_copied_from_the_clause_says_what_you_were_required_to_do():
     assert "In terms of Clause 7.2, you were required to:" in t
     assert "(a) register a warranty claim on the Company’s Warranty Claim Portal" in t
     assert "(b) retain every claimed tyre for inspection" in t
+
+
+# --------------------------------------------------------- remaining items ---
+def test_open_items_are_only_the_blanks_the_notice_shows():
+    # Hosted recovery: "Open and shown as [● …], nothing assumed: Place of
+    # jurisdiction" — while the notice said "the courts at Mumbai".
+    case = copy.deepcopy(RECOVERY_FIXED)
+    case["jurisdiction"] = ""
+    r = validate("recovery", case)
+    assert "jurisdiction of the courts at Mumbai" in text("recovery", case)
+    assert "Place of jurisdiction" not in r.open_items
+    assert "Place of jurisdiction" in r.left_out
+    # a field that does print as a blank is still called one
+    case["signatory_name"] = ""
+    r = validate("recovery", case)
+    assert "Signatory" in r.open_items and "[● signatory]" in text("recovery", case)
+
+
+@pytest.mark.parametrize("kind", ["recovery", "consumer", "breach", "termination", "fm",
+                                  "renewal", "price", "s138"])
+def test_each_open_item_is_a_blank_and_each_left_out_one_is_not(kind):
+    from contract_fixtures import FM, PRICE, REN, TERM
+    from fixtures import S138_FIXED
+    from core.schema import label
+    from core.validate import missing_optional_keys
+    base = {"recovery": RECOVERY_FIXED, "consumer": CONSUMER_FIXED, "breach": BREACH_FIXED,
+            "termination": TERM, "fm": FM, "renewal": REN, "price": PRICE, "s138": S138_FIXED}[kind]
+    before = text(kind, base).count("[●")
+    for k in missing_optional_keys(kind, {}):    # every optional field this type asks for
+        case = copy.deepcopy(base)
+        case[k] = [] if isinstance(case.get(k), list) else ""
+        after = text(kind, case).count("[●")
+        r = validate(kind, case)
+        lab = label(k)
+        if lab in r.open_items:
+            assert after > before, f"{kind}.{k} is called a blank, but the notice shows none"
+        elif lab in r.left_out:
+            assert after == before, f"{kind}.{k} is called left out, but the notice shows a blank"
+
+
+def test_force_majeure_reply_is_stopped_not_drafted_as_an_invocation():
+    from contract_fixtures import FM
+    r = validate("fm", dict(FM, direction="Responding"))
+    assert any("reply to the other side's force majeure notice" in b for b in r.blockers)
+    r = validate("fm", dict(FM, direction="Invoking"))
+    assert not any("reply to the other side" in b for b in r.blockers)
+
+
+def test_earlier_notice_details_are_read_from_their_own_box():
+    from core import freetext as FT
+    v = FT._parse("recovery", "prior_det",
+                  "notice dated 02.05.2026 covering invoice 4401 — this one covers only invoice 4512", {})
+    assert v["prior"] == "Yes" and v["prior_date"] == "2026-05-02"
+    assert FT._parse("recovery", "prior", "no", {})["prior"] == "No"
+
+
+def test_ledger_of_every_dealer_is_cut_to_the_one_the_other_papers_name():
+    # The noticee is named only in the inputs note; the ledger lists every
+    # dealer. Before anything is typed, the model used to get the first rows.
+    from core.extract import extract
+    hdr = "Cust. Code,Customer Name,City/State,Invoice No.,Invoice Date,Balance O/s\n"
+    rows = "".join(f"CUST-{i:03d},M/s Dealer Number{i} Tyres,Pune MH,INV/{i},01.05.2026,{1000 + i}\n"
+                   for i in range(700))
+    mine = "CUST-999,M/s Highway Auto Spares Pvt Ltd,Chandigarh CH,INV/9001,02.05.2026,448000\n"
+    sheet = extract("ageing.csv", (hdr + rows + mine).encode())
+    note = extract("inputs.txt", "Noticee No. 1: M/s Highway Auto Spares Private Limited, "
+                                 "14, Industrial Area Phase II, Chandigarh – 160002.".encode())
+    assert sheet.parties_named_in(note.text) == ["M/s Highway Auto Spares Pvt Ltd"]
+    p = A._prompt("recovery", {}, [sheet, note])
+    sent = p.split("===== DOCUMENT: ageing.csv =====")[1].split("===== DOCUMENT:")[0]
+    assert "INV/9001" in sent and "Dealer Number5 " not in sent
+    assert sheet.focused == (1, 702)          # header + 700 + theirs
+    # a text naming half the ledger names nobody
+    many = " ".join(f"Dealer Number{i} Tyres" for i in range(10))
+    assert sheet.parties_named_in(many) == []
+
+
+def test_no_key_reader_takes_the_other_party_from_the_agreement():
+    from core.extract import extract
+    agr = ("DEALERSHIP AGREEMENT\nThis DEALERSHIP AGREEMENT is executed at Hyderabad on this 15th day of "
+           "March, 2023.\nBY AND BETWEEN\nCEAT LIMITED, a company incorporated under the Companies Act, "
+           "1956, having its registered office at RPG House, Worli, Mumbai – 400030 (hereinafter the "
+           "“Company”) of the ONE PART;\nAND\nMR. VENKATA RAJESH REDDY, aged about 44 years, carrying on "
+           "business as the sole proprietor of M/s SAI BALAJI TYRES (GSTIN 36AFQPR4412K1Z3) at Plot No. "
+           "14, Balanagar Main Road, Hyderabad – 500037, Telangana (hereinafter the “Dealer”) of the "
+           "OTHER PART.\n1.1 The Company appoints the Dealer under Dealer Code CEAT/S/HYD/0342.\n"
+           "6.1 The Dealer has paid an interest-free security deposit of INR 1,00,000 to the Company.\n")
+    f = A.deterministic("termination", {}, [extract("Dealership Agreement.txt", agr.encode())])
+    assert f.values["noticee_name"] == "Mr. Venkata Rajesh Reddy"
+    assert f.values["firm_name"] == "M/s SAI BALAJI TYRES"
+    assert f.values["noticee_address"] == "Plot No. 14, Balanagar Main Road, Hyderabad – 500037, Telangana"
+    assert f.values["dealer_code"] == "CEAT/S/HYD/0342"
+    assert f.values["deposit_held"] == "100000"
+    assert f.values["agreement_name"] == "Dealership Agreement"
+    # a company opposite CEAT: its registered office, without "represented by"
+    co = agr.replace("MR. VENKATA RAJESH REDDY, aged about 44 years, carrying on business as the sole "
+                     "proprietor of M/s SAI BALAJI TYRES (GSTIN 36AFQPR4412K1Z3) at Plot No. 14, Balanagar "
+                     "Main Road, Hyderabad – 500037, Telangana",
+                     "MARUDHAR TRANSPORT CO. PVT. LTD., a company having its registered office at E-112, "
+                     "Road No. 9, Jaipur – 302013, Rajasthan, represented by its Director")
+    f = A.deterministic("price", {}, [extract("Rate Contract.txt", co.encode())])
+    assert f.values["noticee_name"] == "MARUDHAR TRANSPORT CO. PVT. LTD."
+    assert f.values["noticee_address"] == "E-112, Road No. 9, Jaipur – 302013, Rajasthan"
+    f = A.deterministic("price", {}, [extract("Rate Contract.txt", co.replace(
+        "represented by its Director", "represented herein by its partners Mr. A and Mr. B").encode())])
+    assert f.values["noticee_address"] == "E-112, Road No. 9, Jaipur – 302013, Rajasthan"
