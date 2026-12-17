@@ -82,16 +82,45 @@ def W(case, key="amount", lbl="amount in words"):
 
 def chq_facts(case, chq):
     """Per-cheque (no, returned-on, reason, memo date), each falling back to the
-    single answer given for the whole notice. Uniform means one sentence will do."""
+    single answer given for the whole notice. Uniform means one sentence will do.
+    A cheque presented on its own date makes the facts differ too."""
     rows = []
     for c in chq:
         rows.append((
-            str(c.get("no", "")).strip(),
-            str(c.get("dis", "")).strip() or str(case.get("dishonour_date", "")).strip(),
-            str(c.get("reason", "")).strip() or str(case.get("dishonour_reason", "")).strip(),
-            str(c.get("memo", "")).strip() or str(case.get("memo_date", "")).strip(),
+            str(c.get("no") or "").strip(),
+            str(c.get("dis") or "").strip() or str(case.get("dishonour_date") or "").strip(),
+            str(c.get("reason") or "").strip() or str(case.get("dishonour_reason") or "").strip(),
+            str(c.get("memo") or "").strip() or str(case.get("memo_date") or "").strip(),
         ))
-    return rows, len({r[1:] for r in rows}) <= 1
+    pres = {str(c.get("pres") or "").strip() for c in chq} - {""}
+    return rows, len({r[1:] for r in rows}) <= 1 and len(pres) <= 1
+
+
+def _total_row(rs: list, width: int, at: int) -> list:
+    """A "Total" row under a table of two or more amounts, every amount known."""
+    vals = [to_float(r.get("amt")) for r in rs]
+    if len(rs) < 2 or any(v is None for v in vals):
+        return []
+    row = [""] * width
+    row[0], row[at] = "Total", fmt_amount(sum(vals))
+    return [row]
+
+
+def in_time_line(case, chq) -> str:
+    """"Issued within 30 days of the bank memo" — said only when every cheque
+    has a memo date and the notice date is within 30 days of each. The memo is
+    received on or after its date, so this cannot overstate."""
+    nd = parse_date(case.get("notice_date"))
+    if not nd or not chq:
+        return ""
+    for c in chq:
+        m = parse_date(str(c.get("memo") or "").strip() or str(case.get("memo_date") or "").strip())
+        if not m or not 0 <= (nd - m).days <= 30:
+            return ""
+    word = "cheques" if len(chq) > 1 else "cheque"
+    return (f"That this notice is issued within 30 (thirty) days of receipt of the information from the "
+            f"bank regarding the return of the said {word} unpaid, as required by proviso (b) to Section 138 "
+            "of the Negotiable Instruments Act, 1881.")
 
 
 
@@ -102,6 +131,8 @@ def multi(case) -> bool:
 
 
 def capacity(case) -> str:
+    if is_llp(case):
+        return "Designated Partner"
     return "Partner" if str(case.get("noticee_type", "") or "").startswith("Partnership") else "Director"
 
 
@@ -126,12 +157,12 @@ def noticee_block(case, kind: str = "") -> str:
     # cost a renewal notice its Noticees 2 and 3 — and partners are parties to
     # the agreement, not contacts.
     company_only = (kind in CONTACT_ONLY
-                    and str(case.get("noticee_type", "")).startswith("Company")
+                    and str(case.get("noticee_type") or "").startswith("Company")
                     and str(case.get("attn_name") or "").strip() != "")
     if multi(case) and company_only:
         lines += [V(case, "noticee_name"), V(case, "noticee_address")]
         attn = contact_line(case, kind)
-        named = [d.get("name") for d in rows(case, "directors") if str(d.get("name", "")).strip()]
+        named = [d.get("name") for d in rows(case, "directors") if str(d.get("name") or "").strip()]
         if not attn and named:
             d0 = rows(case, "directors")[0]
             cap0 = str(d0.get("capacity") or "").strip()
@@ -141,32 +172,40 @@ def noticee_block(case, kind: str = "") -> str:
     elif multi(case):
         lines += ["Noticee No. 1", V(case, "noticee_name"), V(case, "noticee_address")]
         for i, d in enumerate(rows(case, "directors"), start=2):
-            if str(d.get("name", "")).strip():
+            if str(d.get("name") or "").strip():
                 lines += ["", f"Noticee No. {i}", d["name"]]
                 # The reference names the capacity and the company under each
                 # director, so the block reads as a proper addressee.
                 company = str(case.get("noticee_name") or "").strip()
                 cap = str(d.get("capacity") or capacity(case)).strip()
                 lines.append(f"{cap}, {company}" if company else cap)
-                addr = str(d.get("address", "")).strip()
+                addr = str(d.get("address") or "").strip()
                 if company:
                     # "Director, M/s X Pvt Ltd, 14 Industrial Area…" already has its
                     # capacity line above — printing it again doubled the line.
                     addr = re.sub(rf"^\s*(?:{re.escape(cap)}\s*,\s*)?{re.escape(company)}\s*,\s*", "",
                                   addr, flags=re.I)
                     addr = re.sub(rf"^\s*{re.escape(cap)}\s*,\s*", "", addr, flags=re.I)
+                if not addr:
+                    # No separate address: a director or partner is served at
+                    # the firm's own address, not left without one (the
+                    # hosted termination printed "None" here).
+                    addr = str(case.get("noticee_address") or "").strip()
                 if addr:
                     lines.append(addr)
     else:
         lines.append(V(case, "noticee_name"))
-        if str(case.get("firm_name", "")).strip():
+        if str(case.get("firm_name") or "").strip():
             lines.append("Proprietor, " + case["firm_name"])
         lines.append(V(case, "noticee_address"))
         attn = contact_line(case, kind)
         if attn:
             lines += ["", attn]
     code = str(case.get("dealer_code") or "").strip()
-    if code:
+    # A cease-and-desist goes to someone CEAT has not appointed: a dealer code
+    # under their name says the opposite (the hosted one carried the genuine
+    # Jalandhar dealer's code, read from another row of the same table).
+    if code and kind != "cnd":
         lines.insert(min(2, len(lines)), f"(Dealer Code: {code})")
     em = str(case.get("email") or "").strip()
     if em and _emailed(case):
@@ -281,9 +320,34 @@ def _bare_clause(v) -> str:
                   str(v or "").strip()).strip(" .,;")
 
 
+_SIG_NOISE = re.compile(r"(?i)[\s,.;:–-]*\(?\b(?:authority\s+confirmed|authori[sz]ed\s+to\s+sign"
+                        r"|currently\s+authori[sz]ed[^)]*|signing\s+authority[^)]*)\b\)?\.?\s*$")
+
+
+def sig_name(case) -> str:
+    """The signatory's name and nothing else. The hosted notices signed off as
+    "Sameer Khan, Senior Manager – Legal. Authority confirmed." and as
+    "Ramesh Iyer, General Manager – Legal / General Manager – Legal": the
+    designation, and the console's own check, had come in with the name."""
+    name = str(case.get("signatory_name") or "").strip()
+    desig = str(case.get("signatory_desig") or "").strip()
+    for _ in range(3):
+        name = _SIG_NOISE.sub("", name).strip()
+    if desig:
+        name = re.sub(rf"\s*[,–-]\s*{re.escape(desig)}\s*\.?\s*$", "", name, flags=re.I).strip()
+    # "Name, Some Designation" where the designation is only in the name
+    name = re.sub(r"(?i)\s*,\s*(?:(?:sr\.?|senior|deputy|assistant|asst\.?|chief|head|general|joint)\s+)?"
+                  r"(?:manager|general manager|head|officer|director|counsel|vice president|president)"
+                  r"\b[^,]*$", "", name).strip() if desig else name
+    return name.rstrip(" ,.;")
+
+
 def sig_block(case) -> str:
+    name = sig_name(case)
+    desig = _SIG_NOISE.sub("", str(case.get("signatory_desig") or "").strip()).strip()
     return ("Yours faithfully,\nFor CEAT Limited\n\n\n_________________\n"
-            + V(case, "signatory_name") + "\n" + V(case, "signatory_desig"))
+            + (name or V(case, "signatory_name")) + "\n"
+            + (desig or V(case, "signatory_desig")))
 
 
 # --------------------------------------------------------------------------
@@ -337,10 +401,41 @@ def _clauses(s: str) -> str:
                   r"Clauses \1", s)
 
 
+_CLAUSE_LED = re.compile(r"^\s*(Clauses?\s+[\d.]+(?:\s*\([a-z0-9]+\))*(?:\s*(?:and|,)\s*[\d.]+(?:\s*\([a-z0-9]+\))*)*)"
+                         r"\s*[:\-\u2013\u2014]\s+(.+)$", re.S)
+
+
+def _restore_est(t: str) -> str:
+    """The restoration estimate, said as a sentence and without the plant's own
+    work plan ("comprising de-watering 5 days, electrical inspection 6 days…"),
+    which belongs in the incident report, not in a notice to the buyer."""
+    t = re.sub(r"(?i),?\s*comprising\s+[^;.]*", "", str(t or ""))
+    m = re.match(r"(?i)^\s*(?:the\s+expected\s+impact\s+and\s+duration\s+is\s+)?(approximately|about|around)\s+(\d+\s*days?\s+from\s+the\s+date\s+of\s+the\s+event)"
+                 r"(.*)$", t, re.S)
+    if m:
+        t = f"The Company presently estimates that normal operations will resume {m.group(1).lower()} {m.group(2)}{m.group(3)}"
+    t = re.sub(r";\s*(estimate|this estimate)\s+subject\s+to", ". This estimate is subject to", t)
+    return C.end_stop(t.strip())
+
+
+def clause_last(s: str) -> str:
+    """"Clause 18.1(a): Hand over all goods…" reads as an extract from a
+    checklist. In a letter the duty comes first and the clause after it."""
+    m = _CLAUSE_LED.match(str(s or ""))
+    if not m:
+        return s
+    m2 = re.match(r"^(.*?)(\s*[;,]\s*(?:and|or)?\s*|\.\s*)?$", m.group(2).strip(), re.S)
+    body, tail_ = m2.group(1).strip(), (m2.group(2) or "")
+    tail_ = tail_.strip()                    # "", ".", ";", ",", "; and", "; or"
+    if tail_ and tail_ != "." and tail_[1:].strip():
+        tail_ = tail_[0] + " " + tail_[1:].strip()
+    return C.lower_first(body) + f" ({m.group(1)})" + tail_
+
+
 def _frag(s: str) -> str:
     """A list item or a clause that continues the sentence before it: polished,
     but not capitalised and not given a full stop of its own."""
-    return C.polish(C.house_dates(C.tidy(_clauses(s))), sentence=False)
+    return C.polish(C.house_dates(C.tidy(_clauses(clause_last(s)))), sentence=False)
 
 
 def _final(s: str) -> str:
@@ -371,7 +466,7 @@ def schedule_parts(case: dict, unit: str = "") -> dict | None:
     summary  "in 4 claims, …" per finding, when the rows carry more than one
     table    the Schedule itself; table["annex"] when it goes after the signature
     """
-    sched = [r for r in rows(case, "schedule") if str(r.get("ref", "")).strip()]
+    sched = [r for r in rows(case, "schedule") if str(r.get("ref") or "").strip()]
     if not sched:
         return None
     unit = schedule_unit(case, unit)
@@ -464,28 +559,88 @@ def discount_para(case: dict, demanded, kind: str = "") -> str:
                    AMOUNT_FIGURES=fmt_amount(base) + "/-"))
 
 
-def parties_para(case: dict, goods: str = "the Products") -> str:
+_LINE_OF_BUSINESS = (
+    (r"transport|carriage|carrier|logistic|roadline|freight|haulage|fleet", "the business of transportation of goods"),
+    (r"carrying\s+and\s+forwarding|c\s*&\s*f|forwarding\s+agent|warehous|depot",
+     "the business of carrying and forwarding and warehousing of goods"),
+    (r"job\s*work|retread|contract\s+manufactur|conversion", "the business of job work and processing"),
+)
+
+
+def line_of_business(case: dict, goods: str) -> str:
+    """"engaged in the business of …", by what the agreement says they do. A
+    transporter is not in the business of purchase and sale of tyres."""
+    blob = " ".join(str(case.get(k) or "") for k in ("agreement_name", "subject_of", "relationship",
+                                                     "noticee_name"))
+    for rx, phrase in _LINE_OF_BUSINESS:
+        if re.search(rx, blob, re.I):
+            return phrase
+    return f"the business of purchase and sale of {goods}"
+
+
+def is_llp(case: dict) -> bool:
+    """A limited liability partnership: by the type chosen, or the name."""
+    return (str(case.get("noticee_type") or "").startswith("LLP")
+            or bool(re.search(r"\bLLP\b|limited\s+liability\s+partnership", str(case.get("noticee_name") or ""),
+                              re.I)))
+
+
+def _llpin(case: dict) -> str:
+    c = str(case.get("noticee_cin") or "").strip()
+    return f" (LLPIN {c})" if c and is_llp(case) else ""
+
+
+def _cin(case: dict) -> str:
+    c = str(case.get("noticee_cin") or "").strip()
+    return f" (CIN {c})" if c and not is_llp(case) else ""
+
+
+def company_kind(case: dict) -> str:
+    """"a company incorporated under the Companies Act, 2013 (CIN …)" when the CIN
+    gives the year of incorporation; "a company registered in India" otherwise.
+    Section 7 of the 2013 Act came into force on 01.04.2014."""
+    c = str(case.get("noticee_cin") or "").strip().upper()
+    m = re.match(r"^[LU]\d{5}[A-Z]{2}(\d{4})[A-Z]{3}\d{6}$", c)
+    if not m:
+        return "a company registered in India"
+    act = "2013" if int(m.group(1)) >= 2014 else "1956"
+    return f"a company incorporated under the Companies Act, {act} (CIN {c})"
+
+
+def parties_para(case: dict, goods: str = "the Products", business: bool = True) -> str:
     """Who the noticee is — the paragraph the cheque and recovery notices have
     always carried and the contract notices did not, which is how a
     partnership and its partners' joint and several liability disappeared."""
-    typ = str(case.get("noticee_type", ""))
+    typ = str(case.get("noticee_type") or "")
     dirs = [d.get("name", "") for d in rows(case, "directors") if d.get("name")]
     # One director is "is its director", two are "are its directors". The
     # paragraph used to say "Mr. Bhanwar Singh, are its directors" on a company
     # with a single director on the record.
     one = len(dirs) == 1
     be, dword, pword = ("is", "director", "partner") if one else ("are", "directors", "partners")
+    biz = line_of_business(case, goods)
+    if not business and biz.startswith("the business of purchase and sale"):
+        # A buyer under a supply agreement is not a dealer: say nothing rather
+        # than "engaged in the business of purchase and sale of the Products".
+        biz = ""
+    eng = f", engaged in {biz}" if biz else ""
+    if is_llp(case):
+        # Not a firm: an LLP partner is not liable for the LLP's obligations
+        # (LLP Act, 2008, s. 27-28), so no "jointly and severally liable".
+        dp = "designated partner" if one else "designated partners"
+        return (f"That you Noticee No. 1, {V(case,'noticee_name')}{_llpin(case)}, are a limited liability "
+                f"partnership incorporated under the Limited Liability Partnership Act, 2008{eng}"
+                + (f"; and {_dir_phrase(dirs)}, {be} its {dp} responsible for its management and "
+                   "day-to-day operations." if dirs else "."))
     if typ.startswith("Partnership"):
         return (f"That you Noticee No. 1, {V(case,'noticee_name')}, are a partnership firm "
-                f"registered under the Indian Partnership Act, 1932, engaged in the business of "
-                f"purchase and sale of {goods}"
+                f"registered under the Indian Partnership Act, 1932{eng}"
                 + (f"; and {_dir_phrase(dirs)}, {be} its {pword} responsible for its management and "
                    "day-to-day operations, and "
                    + ("is liable" if one else "are jointly and severally liable")
                    + " for the obligations of the said firm." if dirs else "."))
     if typ.startswith("Company"):
-        return (f"That you Noticee No. 1, {V(case,'noticee_name')}, are a company registered in "
-                f"India engaged in the business of purchase and sale of {goods}"
+        return (f"That you Noticee No. 1, {V(case,'noticee_name')}, are {company_kind(case)}{eng}"
                 + (f"; and {_dir_phrase(dirs)}, {be} its {dword} responsible for its management "
                    "and day-to-day operations." if dirs else "."))
     return CL("Noticee — individual",
@@ -494,7 +649,10 @@ def parties_para(case: dict, goods: str = "the Products") -> str:
               "{{ADDRESS}}, engaged in the business of purchase and sale of Goods.",
               dict(FIRM_NAME=V(case, "firm_name", "firm name"),
                    ADDRESS=V(case, "noticee_address"))).replace(
-        "purchase and sale of Goods", f"purchase and sale of {goods}")
+        ", engaged in the business of purchase and sale of Goods", eng).replace(
+        # Only the address of the business is known; calling it the proprietor's
+        # residence is a fact nobody gave.
+        "having your office and residential address at", "carrying on business at")
 
 
 def _pct(row: dict) -> str:
@@ -515,11 +673,27 @@ def reg_city(ro: str) -> str:
 
 def _prior_para(kind: str, case: dict, note) -> str:
     """The clause library's prior-notice block, when an earlier notice exists."""
-    if not str(case.get("prior", "")).lower().startswith("y"):
+    if not str(case.get("prior") or "").lower().startswith("y"):
         return ""
     pd_ = fmt_date(case.get("prior_date"))
     pref = C.strip_end(C.clean(case.get("prior_ref")))
     cur = C.strip_end(C.clean(case.get("current_instrument")))
+    # The answer is often a whole sentence ("This notice is confined to the
+    # invoices … and does not repeat the demand …"). The template already says
+    # "This notice pertains solely to", so keep only what it pertains to.
+    cur = re.sub(r"(?i)^(?:this|the present|the current)\s+notice\s+(?:is\s+)?(?:confined|limited|restricted|"
+                 r"pertains|relates|covers|is|deals)\s*(?:solely|only|strictly)?\s*(?:to|with)?\s*(?:only\s+)?", "", cur)
+    cur = re.sub(r"(?i)^(?:covers|concerns)\s+(?:only\s+)?", "", cur)
+    cur = re.split(r"(?i),?\s+and\s+(?:does|do|shall|will)\s+not\b", cur)[0].strip()
+    # "Notice dated 20.06.2026 under Section 138 … in respect of cheque no. 004512,
+    # which was issued against …" — the template names the notice and its date
+    # itself, so keep what the notice was about.
+    pref = re.sub(r"(?i)^(?:our\s+|the\s+|a\s+)?(?:legal\s+|demand\s+|earlier\s+|prior\s+)?notice\s+dated\s+"
+                  r"[\d./-]+\s*(?:(?:under|u/s)\b.*?\s+)?(?:in\s+respect\s+of|regarding|for|concerning|covering)\s+",
+                  "", pref)
+    pref = re.sub(r"(?i),?\s+which\s+(?:was|were)\s+", " ", pref)
+    if re.match(r"(?i)(?:dishonoured|bounced|returned|unpaid|outstanding|cheques?|invoices?|dues|breach)\b", pref):
+        pref = "the " + C.lower_first(pref)
     if not cur:
         cur = {"s138": "the dishonoured cheque(s) described above",
                "recovery": "the outstanding dues set out in the Statement of Account above",
@@ -567,6 +741,58 @@ def dealer_status(case: dict) -> str:
 
 
 ADMIT_PHRASE = "admit only to the limited extent stated below and deny the remainder"
+_NO_RECORD = re.compile(r"(?i)\bno\s+(?:ceat\s+|such\s+)?records?\s+(?:is\s+|was\s+|were\s+)?"
+                        r"(?:found|available|traced|exists?)\b\s*((?:of|for|regarding|about|in respect of|"
+                        r"supporting|answering)\b(?:[^.;]|\.(?=\d|\w\.|\s*\d))*)?[.;]?")
+
+
+def reply_voice(body: str) -> tuple[str, bool]:
+    """CEAT's records check, said as a reply says it. "No CEAT record found of X"
+    is a denial put to strict proof; "CEAT internal record notes that" is "our
+    records show that"; "Credit Note No. … dated …" alone is a label."""
+    no_record = False
+    while True:
+        m = _NO_RECORD.search(body)
+        if not m:
+            break
+        no_record = True
+        if re.match(r"(?i)answering|responding", (m.group(1) or "").strip()):
+            # "No CEAT record found answering this demand": nothing to say beyond the denial
+            body = re.sub(r"\s{2,}", " ", body[:m.start()] + " " + body[m.end():]).strip()
+            continue
+        what = C.strip_end((m.group(1) or "").strip())
+        what = re.sub(r"(?i)^(?:of|for|regarding|about|in respect of|supporting|answering)\s+", "", what)
+        repl = (f"We have no record of {C.lower_first(what)}; the same is denied and your client is put to "
+                f"strict proof thereof." if what else
+                "We have no record of the same; it is denied and your client is put to strict proof thereof.")
+        body = re.sub(r"\s{2,}", " ", body[:m.start()] + repl + " " + body[m.end():]).strip()
+    body = re.sub(r"(?i)\bCEAT(?:'s)?\s+(?:internal\s+)?records?\s+(?:notes?|shows?|show|indicates?|reflects?|"
+                  r"records?)\s+(?:that\s+)?", "our records show that ", body)
+    body = re.sub(r"(?i)(^|[.!?]\s+)our records", lambda m: m.group(1) + "Our records", body)
+    body = re.sub(r"(?i)\b(?:the\s+)?claimant\b", "your client", body)
+    body = re.sub(r"\bthe client\b", "your client", body)
+    body = re.sub(r"(?i)\b(?:the\s+)?incoming\s+notice\b", "the Said Notice", body)
+    body = re.sub(r"(?i)\bthrough\s+dealer\b", "through the dealer", body)
+    body = re.sub(r"(?i)(^|[.!?]\s+)the Said Notice", lambda m: m.group(1) + "The Said Notice", body)
+    # a sentence that is only a label: "Credit Note No. CN/PN/2026/0612 dated 20.11.2026."
+    body = re.sub(r"(?i)(^|[.!?]\s+)(Credit\s+Note\s+No\.?\s*\S+(?:\s+dated\s+[\d./-]+)?)\.(?=\s|$)",
+                  lambda m: m.group(1) + m.group(2) + " has been issued.", body)
+    return body, no_record
+
+
+_THREAT = re.compile(r"(?i)no\s+reply\s+(?:is\s+)?(?:called\s+for|required|needed)|statement\s+of\s+(?:your\s+client'?s?\s+)?"
+                     r"intention|intention\s+to\s+(?:sue|initiate|file|approach|proceed)|threat(?:ens|ened)?\s+to\s+"
+                     r"(?:sue|file|initiate|approach)|answered\s+by\s+the\s+closing")
+
+
+def threat_para(p: dict) -> bool:
+    """The incoming notice's "else my client will sue" paragraph. It cannot be
+    admitted or denied; the approved closing line answers it."""
+    return bool(_THREAT.search(str(p.get("text") or "")))
+
+
+THREAT_LINE = ("the same is merely a statement of your client's intention and calls for no reply; it is "
+               "answered by the closing paragraph of this reply")
 
 
 def para_stance(p: dict) -> tuple[str, str, str]:
@@ -576,16 +802,19 @@ def para_stance(p: dict) -> tuple[str, str, str]:
     the contents thereof" — the stance becomes a limited admission and the
     lawyer is told. A body that merely restates the denial is trimmed.
     """
-    n = str(p.get("n", "")).strip()
+    n = str(p.get("n") or "").strip()
     stance = str(p.get("stance", "") or "").strip()
     # figures in a reply read as money too: "refund of 32000" -> "INR 32,000/-"
     body = C.money_full(C.clean(p.get("text", "")), words=False)
     body = re.sub(r"^with reference to (?:para|paragraph)\s*\d+[^,]*,\s*", "", body, flags=re.I)
     body = re.sub(r"^the contents of (?:para|paragraph)\s*\d+(?: of the (?:said |legal )?notice)?\s+"
                   r"(?:are|is)\s+(?:specifically |wholly |hereby |all )?denied\.?\s*", "", body, flags=re.I)
+    body, no_record = reply_voice(body)
     body = C.cap_first(body) if body else ""
     note = ""
-    if stance.startswith("Admit"):
+    if no_record and not stance.startswith("Admit"):
+        phrase = "deny the contents thereof"
+    elif stance.startswith("Admit"):
         phrase = ADMIT_PHRASE
     elif stance.startswith("Not aware"):
         phrase = "are not aware of the averments and put your client to strict proof thereof"
@@ -617,14 +846,14 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             collected.append(msg)
 
     multi_ = multi(case)
-    if (kind in CONTACT_ONLY and str(case.get("noticee_type", "")).startswith("Company")
+    if (kind in CONTACT_ONLY and str(case.get("noticee_type") or "").startswith("Company")
             and str(case.get("attn_name") or "").strip()
-            and [d for d in rows(case, "directors") if str(d.get("name", "")).strip()]):
+            and [d for d in rows(case, "directors") if str(d.get("name") or "").strip()]):
         note("A contact person was given, so the named individuals are shown as “Kind Attn.” rather "
              "than as noticees. This notice asserts nothing against anyone personally. Clear the "
              "‘Kind attention’ field if they should be addressed as parties.")
-    elif (kind in CONTACT_ONLY and str(case.get("noticee_type", "")).startswith("Company")
-          and [d for d in rows(case, "directors") if str(d.get("name", "")).strip()]):
+    elif (kind in CONTACT_ONLY and str(case.get("noticee_type") or "").startswith("Company")
+          and [d for d in rows(case, "directors") if str(d.get("name") or "").strip()]):
         note("The individuals named are addressed as Noticees. For a notice that alleges nothing "
              "against them personally, a company's director is usually a contact rather than a "
              "party — put the name in ‘Kind attention’ if that is the case here.")
@@ -661,6 +890,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
 
     # ------------------------------------------------------------ s138 ---
     if kind == "s138":
+        # the review panel says what was left out (validate.py, as a critical flag)
+        case, _late = SCHEMA.drop_late_cheques(case)
         chq = rows(case, "cheques")
         inv = rows(case, "invoices")
         n_chq = max(len(chq), 1)
@@ -683,14 +914,23 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 note("No nature of business was given; the standard wording “the business of purchase "
                      "and sale of the Goods” was used. Correct it if the noticee does something else.")
         dirs = [d.get("name", "") for d in rows(case, "directors") if d.get("name")]
-        if str(case.get("noticee_type", "")).startswith("Partnership"):
+        if is_llp(case):
+            # An LLP is a body corporate; Section 141 reaches the designated
+            # partners in charge, and a partner is not liable for its debts as a
+            # partner of a firm would be.
+            li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}{_llpin(case)}, are a limited liability "
+                      f"partnership incorporated under the Limited Liability Partnership Act, 2008, engaged in "
+                      f"{business}; and {_dir_phrase(dirs)}, are its designated partners responsible for its "
+                      "management and day-to-day operations, and are liable under Section 141 of the "
+                      "Negotiable Instruments Act, 1881.")
+        elif str(case.get("noticee_type") or "").startswith("Partnership"):
             li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}, are a partnership firm "
                       f"registered under the Indian Partnership Act, 1932, engaged in {business}; and "
                       f"{_dir_phrase(dirs)}, are its partners responsible for its management and "
                       "day-to-day operations, and are jointly and severally liable for the obligations "
                       "of the said firm.")
-        elif str(case.get("noticee_type", "")).startswith("Company"):
-            li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}, are a company registered in India "
+        elif str(case.get("noticee_type") or "").startswith("Company"):
+            li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}{_cin(case)}, are a company registered in India "
                       f"engaged in {business}; and {_dir_phrase(dirs)}, are its directors responsible for "
                       "its management and day-to-day operations, and are liable under Section 141 of the "
                       "Negotiable Instruments Act, 1881.")
@@ -722,7 +962,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             li.append((lead, dict(head=["Invoice No.", "Invoice Date", "Amount (INR)"],
                                   rows=[[r.get("no") or blank("invoice no."),
                                          fmt_date(r.get("date")) or blank("invoice date"),
-                                         fmt_amount(r.get("amt")) or blank("invoice amount")] for r in inv])))
+                                         fmt_amount(r.get("amt")) or blank("invoice amount")] for r in inv]
+                                  + _total_row(inv, 3, 2))))
         else:
             li.append("That the Company supplied Goods vide invoices received by you without complaint, "
                       "against which you are liable to make payment: " + blank("invoice particulars"))
@@ -737,7 +978,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                             rows=[[c.get("no") or blank("cheque no."),
                                    fmt_date(c.get("date")) or blank("cheque date"),
                                    fmt_amount(c.get("amt")) or blank("cheque amount"),
-                                   c.get("bank") or blank("drawn-on bank")] for c in chq])))
+                                   c.get("bank") or blank("drawn-on bank")] for c in chq]
+                            + _total_row(chq, 4, 2))))
         else:
             c = chq[0] if chq else {}
             amt_w = to_words(c.get("amt")) if to_float(c.get("amt")) else ""
@@ -750,21 +992,28 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
 
         facts, uniform = chq_facts(case, chq)
         pres = fmt_date(case.get("presented_date"))
+        pres_rows = [fmt_date(str(c.get("pres") or "").strip()) for c in chq]
+        own_pres = any(pres_rows) and len(set(pres_rows)) > 1
         if len(facts) > 1 and not uniform:
+            head_ = ["Cheque No."] + (["Presented on"] if own_pres else []) + \
+                    ["Returned unpaid on", "Reason", "Bank memo dated"]
             li.append((f"That the aforesaid cheques were presented for clearance"
-                       + (f" on {pres}" if pres else "")
+                       + (f" on {pres}" if pres and not own_pres else "")
                        + " and, to our shock, were returned unpaid by the drawee bank, as follows:",
-                       dict(head=["Cheque No.", "Returned unpaid on", "Reason", "Bank memo dated"],
-                            rows=[[n_ or blank("cheque no."), fmt_date(d) or blank("date of dishonour"),
-                                   f"“{r}”" if r else blank("reason on memo"),
-                                   fmt_date(m) or blank("bank memo date")] for n_, d, r, m in facts])))
+                       dict(head=head_,
+                            rows=[[n_ or blank("cheque no.")]
+                                  + ([pr or blank("date of presentation")] if own_pres else [])
+                                  + [fmt_date(d) or blank("date of dishonour"),
+                                     f"“{r}”" if r else blank("reason on memo"),
+                                     fmt_date(m) or blank("bank memo date")]
+                                  for (n_, d, r, m), pr in zip(facts, pres_rows)])))
         else:
             if facts:
                 _, d0, r0, m0 = facts[0]
             else:
-                d0 = str(case.get("dishonour_date", "")).strip()
-                r0 = str(case.get("dishonour_reason", "")).strip()
-                m0 = str(case.get("memo_date", "")).strip()
+                d0 = str(case.get("dishonour_date") or "").strip()
+                r0 = str(case.get("dishonour_reason") or "").strip()
+                m0 = str(case.get("memo_date") or "").strip()
             t7 = TP("s138", "That the aforesaid cheque(s) was/were presented for clearance",
                     "That the aforesaid cheque(s) was/were presented for clearance and, to our shock, returned "
                     "unpaid on {{DISHONOUR_DATE}} for the reason \"{{DISHONOUR_REASON}}\" vide bank memo dated "
@@ -772,9 +1021,12 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                     dict(DISHONOUR_DATE=fmt_date(d0) or blank("date of dishonour"),
                          DISHONOUR_REASON=r0 or blank("reason on memo"),
                          DISHONOUR_MEMO_DATE=fmt_date(m0) or blank("bank memo date")), n=n_chq)
+            pres = pres or next((x for x in pres_rows if x), "")
             if pres:
                 t7 = t7.replace("presented for clearance", f"presented for clearance on {pres}", 1)
             li.append(t7)
+        if in_time_line(case, chq):
+            li.append(in_time_line(case, chq))
 
         # Part-payments: stated as facts with the balance, or not at all. The
         # answer box's own words are never printed — that is how "No further
@@ -839,10 +1091,14 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         fit = C.fitted(case, "relationship", rel)
         dirs = [d.get("name", "") for d in rows(case, "directors") if d.get("name")]
         if multi_ and dirs:
-            kindword = "partners" if str(case.get("noticee_type", "")).startswith("Partnership") else "directors"
+            kindword = "partners" if str(case.get("noticee_type") or "").startswith("Partnership") else "directors"
             firmword = ("a partnership firm registered under the Indian Partnership Act, 1932"
                         if kindword == "partners" else "a company registered in India")
-            who = (f"That you Noticee No. 1, {V(case,'noticee_name')}, are {firmword} engaged in the "
+            if is_llp(case):
+                kindword = "designated partners"
+                firmword = ("a limited liability partnership incorporated under the Limited Liability "
+                            "Partnership Act, 2008")
+            who = (f"That you Noticee No. 1, {V(case,'noticee_name')}{_llpin(case) or _cin(case)}, are {firmword} engaged in the "
                    f"business of purchase and sale of the Said Materials; and {_dir_phrase(dirs)}, "
                    f"are its {kindword} responsible for its management and day-to-day operations.")
             relsent = (C.end_stop(fit["text"]) if fit else C.fit_dealing(rel, case, "Noticee No. 1", prefix="")[0])
@@ -889,7 +1145,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 "As per the agreed terms of the invoices, you are liable and duty-bound to pay the outstanding "
                 "amount of INR {{AMOUNT_FIGURES}} ({{AMOUNT_WORDS}}) as on {{AS_ON_DATE}}.", vals)
         li.append(p9.replace("you are liable", f"{you(case)} are liable", 1))
-        if str(case.get("principal", "")).strip() or str(case.get("tax", "")).strip():
+        if str(case.get("principal") or "").strip() or str(case.get("tax") or "").strip():
             li.append(CL("Amount breakup",
                          "The aforesaid outstanding amount of INR {{AMOUNT_FIGURES}} comprises a principal sum "
                          "of INR {{PRINCIPAL_AMOUNT}} and applicable GST/tax of INR {{TAX_AMOUNT}}, as reflected "
@@ -921,10 +1177,16 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                      "Through your deliberate and wilful actions you have deceived and cheated the Company, "
                      "attracting the penal provisions of Sections 316(2) and 318(4) of the Bharatiya Nyaya "
                      "Sanhita, 2023, causing wrongful loss to the Company and wrongful gain to yourself."))
-        li.append(TP("recovery", "In case you fail to pay the aforesaid amount",
-                     "In case you fail to pay the aforesaid amount within 10 days from the date of receipt of "
-                     "this notice, the Company will initiate appropriate legal proceedings, civil as well as "
-                     "criminal, against you at your entire risk as to costs and consequences."))
+        last_ = TP("recovery", "In case you fail to pay the aforesaid amount",
+                   "In case you fail to pay the aforesaid amount within 10 days from the date of receipt of "
+                   "this notice, the Company will initiate appropriate legal proceedings, civil as well as "
+                   "criminal, against you at your entire risk as to costs and consequences.")
+        dd_ = re.match(r"^\s*(\d{1,3})\b", str(case.get("demand_days") or ""))
+        if dd_ and dd_.group(1) != "10":
+            # The agreement's period, not the template's: a suit on day 11 of a
+            # 15-day contractual period is CEAT breaking its own contract.
+            last_ = re.sub(r"within 10 days", f"within {dd_.group(1)} days", last_, count=1)
+        li.append(last_)
 
     # -------------------------------------------------------- consumer ---
     elif kind == "consumer":
@@ -941,10 +1203,24 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             opening_tpl = opening_tpl.replace(", {{CLIENT_RELATION}}", "")
         if not str(case.get("client_address") or "").strip():
             opening_tpl = opening_tpl.replace(", residing at {{CLIENT_ADDRESS}}", "")
+        # A firm does not reside: "M/s Shivneri Logistics, a proprietary concern of
+        # Mr. X … residing at" put the firm in someone's home.
+        cname_ = str(case.get("client_name") or "")
+        if re.search(r"(?i)\bM/s\b|proprietary concern|\b(?:pvt|private|ltd|limited|llp|transport|logistics|"
+                     r"traders|enterprises|agencies|company|co\.)\b", cname_):
+            opening_tpl = opening_tpl.replace("residing at {{CLIENT_ADDRESS}}",
+                                              "having its place of business at {{CLIENT_ADDRESS}}")
+        rel_ = C.strip_end(C.clean(case.get("client_relation")))
+        # "Proprietary concern operating a fleet of goods carriages" restates the
+        # name and describes the business; it is not the client's relation to anyone.
+        if rel_ and re.match(r"(?i)(?:a\s+)?(?:proprietary|partnership|private|public)?\s*concern\b|"
+                             r"(?:a\s+)?(?:firm|company|business)\s+(?:operating|engaged|running|carrying)", rel_):
+            rel_ = ""
+            opening_tpl = opening_tpl.replace(", {{CLIENT_RELATION}}", "")
         body.append(Block("p", text=T.fill(opening_tpl, dict(
             NOTICE_DATE=D(case, "notice_date", "date of the incoming notice"),
             CLIENT_NAME=V(case, "client_name", "client's name"),
-            CLIENT_RELATION=C.strip_end(C.clean(case.get("client_relation"))),
+            CLIENT_RELATION=rel_,
             CLIENT_ADDRESS=C.strip_end(C.clean(case.get("client_address")))))))
         if case.get("blk_a") is not False:
             body.append(Block("p", text="A) " + BL(
@@ -1006,14 +1282,30 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             body.append(Block("p", text="C) " + c_text))
 
         claim = fmt_date(case.get("claim_date"))
-        insp = C.strip_end(C.clean(case.get("inspection")))
+        insp = C.strip_end(reply_voice(C.clean(case.get("inspection")))[0])
         if insp:
-            t = ("For the record: " + (f"we received the warranty claim on {claim}; " if claim else "")
-                 + f"on inspection the item was found {C.lower_first(insp)}, and it is accordingly not "
-                   "eligible under our warranty policy")
-            if str(case.get("rejection", "")).strip():
+            # "on inspection the item was found inspection report … records that…"
+            # stitched a finding to a sentence that has its own verb; and "not
+            # eligible" contradicted a finding that accepted some of the items.
+            whole = bool(C._FINITE.search(insp)) and not re.match(
+                r"(?i)(?:to be|that|not|beyond|outside|caused|due|damaged|worn|cut|bulg|under|over)\b", insp)
+            part_ok = re.search(r"(?i)\baccepted\b|\bapproved\b|\ballowed\b", insp)
+            if whole:
+                t = ("For the record: " + (f"we received the warranty claim on {claim}. " if claim else "")
+                     + C.cap_first(C.end_stop(insp)))
+                tail_ = ("" if part_ok else
+                         " The claim is accordingly not eligible under our warranty policy")
+                if part_ok:
+                    tail_ = (" The items not accepted are accordingly not eligible under our warranty "
+                             "policy")
+                t = C.strip_end(t) + "." + tail_
+            else:
+                t = ("For the record: " + (f"we received the warranty claim on {claim}; " if claim else "")
+                     + f"on inspection the item was found {C.lower_first(insp)}, and it is accordingly not "
+                       "eligible under our warranty policy")
+            if str(case.get("rejection") or "").strip():
                 t += f", which disposition was communicated to your client on {fmt_date(case['rejection'])}"
-            body.append(Block("p", text=t + "."))
+            body.append(Block("p", text=C.strip_end(t) + "."))
         elif claim:
             body.append(Block("p", text=f"For the record: we received the warranty claim on {claim}."))
             note("A warranty-claim date is recorded but no inspection finding, so the reply states only that "
@@ -1027,6 +1319,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         while i < len(_paras):
             p = _paras[i]
             stance = str(p.get("stance", "") or "").strip()
+            if threat_para(p):
+                pw.append(f"With reference to para {p.get('n')} of the Said Notice, {THREAT_LINE}.")
+                i += 1
+                continue
             phrase, ptext, pnote = para_stance(p)
             note(pnote)
             # "the demands for…", not "strict proof thereof is demanded"
@@ -1062,24 +1358,24 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
 
         # A demand of one or two characters is a placeholder, not a demand: the
         # reply once printed "(a) A; (b) B; (c) C; and (d) D".
-        dem = [x for x in rows(case, "demands") if len(str(x.get("d", "")).strip()) > 3]
-        denied = [C.strip_end(x["d"]) for x in dem if not str(x.get("resp", "")).startswith("Conceded")]
+        dem = [x for x in rows(case, "demands") if len(str(x.get("d") or "").strip()) > 3]
+        denied = [C.strip_end(x["d"]) for x in dem if not str(x.get("resp") or "").startswith("Conceded")]
         if denied and not answered_demands:
             if len(denied) == 1:
                 body.append(Block("p", text="The demand raised in the Said Notice, namely "
                                             + C.lower_first(C.money_full(denied[0], words=False))
                                             + ", is wholly untenable and is "
                                             "hereby expressly denied and rejected."))
-            elif any(str(x.get("note", "")).strip() for x in dem
-                     if not str(x.get("resp", "")).startswith("Conceded")):
+            elif any(str(x.get("note") or "").strip() for x in dem
+                     if not str(x.get("resp") or "").startswith("Conceded")):
                 # each demand answered with its own reason
                 body.append(Block("p", text="As to the demands raised in the Said Notice, we say as "
                                             "follows:"))
                 items_ = []
                 for x in dem:
-                    if str(x.get("resp", "")).startswith("Conceded"):
+                    if str(x.get("resp") or "").startswith("Conceded"):
                         continue
-                    why = C.strip_end(C.clean(x.get("note")))
+                    why = C.strip_end(reply_voice(C.clean(x.get("note")))[0])
                     d_ = C.lower_first(C.money_full(C.strip_end(x["d"]), words=False))
                     # "The demand for replace four tyres" -> "The demand that we replace…"
                     stem = ("The demand that we " if C.shape(d_) == "verb" else "The demand for ")
@@ -1100,13 +1396,15 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             note("The demands are already answered in the para-wise reply, so the separate “demands are "
                  "denied” paragraph was not repeated.")
         for x in dem:
-            if str(x.get("resp", "")).startswith("Conceded"):
+            if str(x.get("resp") or "").startswith("Conceded"):
                 body.append(Block("p", text=f"In respect of your client's demand for {C.strip_end(x['d'])}, "
                                             f"{str(x.get('note','')).strip() or 'we shall act as stated separately'}."))
         offer = C.strip_end(C.clean(case.get("goodwill")))
         offer = re.sub(r"(?i)^(?:we\s+)?", "", offer)
         if re.match(r"(?i)(?:willing|ready|prepared|agreeable|open)\b", offer):
             offer = "are " + offer          # "we willing to inspect" read as broken English
+        elif re.match(r"(?i)(?:the|a|an|all|any|\d+|its|their)\b", offer) and C._FINITE.search(offer):
+            offer = "state that " + C.lower_first(offer)   # "we the 9 rejected tyres are retained…"
         elif re.match(r"(?i)(?:to\s+)?(?:inspect|examine|replace|offer|consider|arrange)\b", offer):
             offer = "are willing " + ("" if offer.lower().startswith("to ") else "to ") + offer
         if offer:
@@ -1158,6 +1456,21 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             # detail the notice can perfectly well do without.
             acts_tpl = " ".join(s for s in C.sentences(acts_tpl)
                                 if "{{FIRST_NOTICED_DATE}}" not in s)
+        if str(case.get("dealer_code") or "").strip():
+            note("A dealer code was given for the noticee. It was not printed: a cease-and-desist goes to "
+                 "a party CEAT has not appointed, and a code under their name says otherwise. If they are "
+                 "in fact a CEAT dealer, use the breach or termination notice instead.")
+        blob_ = " ".join(str(case.get(k) or "") for k in ("cnd_acts", "cnd_stop"))
+        if re.search(r"(?i)authori[sz]ed\s+(?:CEAT\s+)?dealer", blob_) and \
+                not re.search(r"(?i)not\s+an?\s+authori[sz]ed\s+(?:CEAT\s+)?dealer", " ".join(map(str, li))):
+            li.append("You are not an authorised dealer of the Company, and the Company has not appointed, "
+                      "licensed or authorised you in any capacity.")
+        if (re.search(r"(?i)website|photograph|description|specification|content|artwork|brochure", right_raw)
+                and not re.search(r"(?i)copyright", " ".join(map(str, li)))):
+            li.append("Copyright subsists in the said content as original literary and artistic works, of "
+                      "which the Company is the owner.")
+            note("A copyright line was added because the rights include the Company's website or product "
+                 "content. Confirm with legal that the content is original and owned by CEAT.")
         acts, anote = C.fit_acts(case.get("cnd_acts"), case, acts_tpl)
         note(anote)
         li.append(acts or acts_tpl.replace("{{OFFENDING_ACTS}}", blank("the offending acts")))
@@ -1197,6 +1510,12 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         else:
             li.append(stop_lead + " " + blank("what must stop") + ".")
         und = str(case.get("cnd_undertaking") or "").strip()
+        # Delivery up is threatened in court below; it is asked for first.
+        if (re.search(r"(?i)\btrade\s*marks?\b|\blogo\b|\bmarks?\b", right_raw + " " + blob_)
+                and not any(re.search(r"(?i)deliver|destroy|hand\s+over|surrender", x) for x in perform)):
+            perform.append("deliver up to the Company, or destroy and certify the destruction of, all boards, "
+                           "cards, stickers, labels, packaging and other material, and all tyres, bearing the "
+                           "Company's marks without its authority")
         if perform and und:
             # One paragraph for everything due within the period, the written
             # undertaking last — two "further called upon … within 7 days"
@@ -1214,6 +1533,12 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                          "from the date of receipt of this notice, that you have ceased the said acts and "
                          "undertake not to resume them.",
                          dict(UNDERTAKING_PERIOD=und or blank("period for the undertaking"))))
+        if re.search(r"(?i)\btrade\s*marks?\b|\blogo\b", right_raw + " " + blob_):
+            # What CEAT does not object to: without it, "stop using the CEAT name on
+            # any material" reaches genuine tyres the noticee may lawfully resell.
+            li.append("Nothing in this notice objects to the resale of genuine CEAT tyres lawfully acquired "
+                      "from the Company or an authorised dealer of the Company, in the condition in which "
+                      "they were put on the market, or to describing them truthfully as CEAT tyres.")
         cq, cnote = C.fit_consequences(case.get("consequences"), case,
                                        T.para("cnd", "Should you fail to comply"))
         note(cnote)
@@ -1311,13 +1636,19 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                              "{{AGREEMENT_DATE}} — call to cure.", av)
             # The approved breach notice names the money and the cure period in
             # the subject, so the reader knows what is asked before reading on.
-            due_s = to_float(case.get("dues")) or to_float(case.get("amount"))
+            # "Outstanding dues" only when dues were given. A sum worked out from
+            # the schedule of a loss is a claim: calling a fire loss "default in
+            # payment of outstanding dues" hands the other side its answer.
+            owed_s = to_float(case.get("dues"))
+            due_s = owed_s or to_float(case.get("amount"))
             cp_s = str(case.get("cure_period") or "").strip()
             if subject.rstrip().endswith("call to cure.") and (due_s or cp_s):
                 subject = subject.rstrip()[:-len("call to cure.")].rstrip(" —-")
-                if due_s:
+                if owed_s:
                     subject += (f" — default in payment of outstanding dues of {inr(due_s)} "
                                 f"({to_words(due_s)})")
+                elif due_s:
+                    subject += f" — claim of {inr(due_s)} ({to_words(due_s)}) for loss"
                 subject += " — call to cure" + (f" within {cp_s}" if cp_s else "") + "."
             li.append(TP("breach", "CEAT Limited (\"the Company\") is a Public Limited Company",
                          f"CEAT Limited (\"the Company\") is a Public Limited Company incorporated under the "
@@ -1336,12 +1667,19 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             p3 = (p3 or "In terms of Clause {{CLAUSE_NO}} of the Agreement, you were obliged to {{OBLIGATION}}.")
             p3 = p3.replace("{{CLAUSE_NO}}", av["CLAUSE_NO"])
             ob, onote = C.fit_obligation(case.get("obligation"), case, p3)
+            ob = C.house_you(ob)[0] if ob else ob          # "the Transporter was required" -> "you were"
             note(onote)
             li.append(ob or p3.replace("{{OBLIGATION}}", blank("the obligation")))
             p4 = T.para("breach", "You are in breach of the said obligation")
             if p4 is None:
                 T.record("breach", "paragraph beginning “You are in breach of the said obligation”")
+            # Two duties ("insure… also not to sub-contract") are two obligations; "the
+            # said obligation" then covered only the first.
+            if p4 and re.search(r"(?i)\balso\b|;|\band\s+(?:not|to)\b|\bClauses\b",
+                                str(case.get("obligation") or "") + " " + str(case.get("clause_no") or "")):
+                p4 = p4.replace("the said obligation", "the said obligations")
             fx, fnote = C.fit_breach_facts(case.get("breach_facts"), case, p4)
+            fx = C.house_you(fx)[0] if fx else fx
             note(fnote)
             li.append(fx or (p4 or "You are in breach of the said obligation, in that {{BREACH_FACTS}}. "
                              "Despite the Company's follow-ups, the breach subsists.").replace(
@@ -1353,12 +1691,28 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             # Say what curing it costs: "cure the breach" with no figure leaves
             # the other side to decide what curing means.
             due_ = to_float(case.get("dues")) or to_float(case.get("amount"))
-            if due_:
-                rate_ = str(case.get("interest") or "").strip()
+            rate_ = str(case.get("interest") or "").strip()
+            if due_ and to_float(case.get("dues")):
                 cure = C.strip_end(cure) + f", by paying to the Company the sum of {inr(due_)} " \
                     f"({to_words(due_)})" + (f", together with interest at {rate_}% per annum until "
                                              "realisation" if rate_ else "") + "."
-            li.append(cure)
+                li.append(cure)
+            elif due_:
+                # Money does not cure a lapsed policy or a sub-contract: paid alone,
+                # it would let them say the notice was complied with. The breach is
+                # cured by doing what the clause requires; the loss is a separate claim.
+                li.append(cure)
+                li.append(f"You are further called upon, within the said period, to pay to the Company the "
+                          f"sum of {inr(due_)} ({to_words(due_)}) towards the loss caused to the Company by "
+                          "reason of the said breach" + (f", together with interest at {rate_}% per annum "
+                                                         "until realisation" if rate_ else "")
+                          + ". Payment of this sum shall not by itself cure the breach.")
+                note("The sum in this notice is a claim for loss, not outstanding dues, so it is demanded "
+                     "separately from the cure: paying it does not remedy the breach. State in the cure what "
+                     "the clause requires them to do (e.g. take out the policy and produce it, stop the "
+                     "sub-contracting) if it is not already in the obligation.")
+            else:
+                li.append(cure)
             disc = discount_para(case, due_, kind)
             if disc:
                 li.append(disc)
@@ -1389,12 +1743,13 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                          dict(AGREEMENT_NAME=agr, AGREEMENT_DATE=dt,
                               SUBJECT_OF_AGREEMENT=C.fit_inline(case.get("subject_of"))
                               or blank("what the agreement governs"))))
-            g = str(case.get("ground", "")).strip().capitalize()
+            g = str(case.get("ground") or "").strip().capitalize()
             placed = False      # the Schedule, once the facts have said where it goes
             if g.startswith("Convenience"):
+                np0 = re.sub(r"(?i)\s+(?:prior\s+)?(?:written\s+)?notice$", "",
+                             C.strip_end(C.fit_inline(case.get("notice_period")) or ""))
                 li.append(f"In terms of Clause {cl}, the Company is entitled to terminate the Agreement "
-                          f"by giving {C.fit_inline(case.get('notice_period')) or blank('notice period')} "
-                          "notice, and has elected to do so.")
+                          f"by giving {np0 or blank('notice period')} written notice, and has elected to do so.")
             elif g.startswith("Expiry"):
                 li.append(f"In terms of Clause {cl}, the Agreement stands terminated upon expiry of its term.")
             else:
@@ -1415,10 +1770,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                            + blank("the obligation")))
                 fp = C.fit_failed_as_parts(case.get("facts"), case)
                 cure = ""
-                if str(case.get("cure_given_date", "")).strip():
+                if str(case.get("cure_given_date") or "").strip():
                     cure = (f" This is despite the cure period given on "
                             f"{fmt_date(case['cure_given_date'])}")
-                    if str(case.get("cure_lapsed_date", "")).strip():
+                    if str(case.get("cure_lapsed_date") or "").strip():
                         cure += f", which lapsed on {fmt_date(case['cure_lapsed_date'])}"
                     cure += "."
                 if fp["items"]:
@@ -1445,7 +1800,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 place_schedule(li, annex, case)
             # The sentence that joins the facts to the right being exercised.
             ocl2 = _bare_clause(case.get("obligation_clause"))
-            if str(case.get("ground", "")).strip().lower().startswith("breach"):
+            if str(case.get("ground") or "").strip().lower().startswith("breach"):
                 li.append(f"You are thus in breach of "
                           + (f"Clause {ocl2} of the Agreement" if ocl2 else "the Agreement")
                           + f". Under Clause {cl} of the Agreement, the Company is entitled to "
@@ -1454,10 +1809,23 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                              if not str(case.get("cure_given_date") or "").strip() else "") + ".")
             # Most agreements make termination bite when the notice is received,
             # not on a date the sender picks.
-            if str(case.get("effect_on_receipt", "")).strip().lower().startswith("y"):
+            if str(case.get("effect_on_receipt") or "").strip().lower().startswith("y"):
                 li.append(f"Accordingly, the Company hereby gives notice of termination of the "
                           f"Agreement under Clause {cl}, with immediate effect, such termination "
                           "taking effect upon your receipt of this notice.")
+            elif (g.startswith("Convenience") and not str(case.get("effective_date") or "").strip()
+                  and C.fit_inline(case.get("notice_period"))):
+                # The notice period runs from receipt; a date picked now would be a guess.
+                np_ = re.sub(r"(?i)\s+(?:prior\s+)?(?:written\s+)?notice$", "",
+                             C.strip_end(C.fit_inline(case.get("notice_period"))))
+                np_ = re.sub(r"(?i)(days|weeks|months)['\u2019]$", r"\1", np_)
+                li.append(f"Accordingly, the Company hereby gives notice of termination of the Agreement "
+                          f"under Clause {cl}, such termination to take effect on the expiry of {np_} from "
+                          "the date of receipt of this notice (“the Effective Date”). Until the Effective "
+                          "Date, the Agreement shall continue and each party shall perform its obligations "
+                          "under it, including supplies against orders accepted by the Company.")
+                note(f"No effective date was given, so termination is stated to take effect on the expiry of "
+                     f"{np_} from receipt. Put a date in if the agreement counts the period differently.")
             else:
                 li.append(TP("termination", "Accordingly, the Company hereby gives notice of termination",
                              "Accordingly, the Company hereby gives notice of termination of the Agreement "
@@ -1466,7 +1834,14 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             # deposit first, then the balance — the order the money actually moves
             dep = to_float(case.get("deposit_held"))
             owed = to_float(case.get("dues"))
-            if dep:
+            if dep and g.startswith("Convenience"):
+                # Nobody is in default on a termination for convenience: the deposit
+                # comes back at the final settlement, net of what is then due.
+                li.append(f"The security deposit of {inr(dep)} ({to_words(dep)}) held by the Company shall be "
+                          "refunded to you at the final settlement of accounts after termination takes effect, after "
+                          "adjustment of any amounts then due from you to the Company.")
+                dep = 0
+            elif dep:
                 t_ = (f"The Company holds a security deposit of {inr(dep)} ({to_words(dep)}), which "
                       "it hereby appropriates towards the amounts due from you")
                 if owed and owed > dep:
@@ -1533,9 +1908,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             if wd_effects:
                 li.append(C.effects_para(wd_effects, "termination"))
             owed2 = to_float(case.get("dues"))
+            # `dep` is 0 when the deposit is to be refunded rather than appropriated
+            due2 = (owed2 - dep) if (owed2 and dep and owed2 > dep) else owed2
             li.append("In case you fail to comply with the aforesaid"
-                      + (f", and to pay the said sum of {inr(owed2 - (to_float(case.get('deposit_held')) or 0))}"
-                         if owed2 else "")
+                      + (f", and to pay the said sum of {inr(due2)}" if due2 else "")
                       + ", within the period stated above from the date of receipt of this notice, "
                         "the Company shall be constrained to initiate appropriate legal proceedings "
                         "against you, at your entire risk as to the costs and consequences arising "
@@ -1556,6 +1932,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                       f"manufacture and sale of Tyres, Tubes and Flaps.")
             renew = case.get("intent") != "Do not renew"
             subject = f"Notice of {'Renewal' if renew else 'Non-Renewal'} of {agr} dated {dt}."
+            li.append(parties_para(case))
             li.append(TP("renewal", "CEAT Limited (\"the Company\") and you are parties to",
                          "CEAT Limited (\"the Company\") and you are parties to {{AGREEMENT_NAME}} dated "
                          "{{AGREEMENT_DATE}} (\"the Agreement\"), which is due to expire on {{EXPIRY_DATE}}.",
@@ -1582,7 +1959,21 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                              "In terms of Clause {{CLAUSE_NO}}, the Company hereby gives notice that it does "
                              "NOT intend to renew the Agreement, which shall accordingly stand expired on "
                              "{{EXPIRY_DATE}} without further notice.",
-                             dict(CLAUSE_NO=cl, EXPIRY_DATE=D(case, "expiry_date"))))
+                             dict(CLAUSE_NO=cl, EXPIRY_DATE=D(case, "expiry_date"))).replace(
+                    "stand expired on " + D(case, "expiry_date") + " without further notice",
+                    "stand expired by efflux of time on " + D(case, "expiry_date") + ", without further notice"))
+                exp_ = parse_date(case.get("expiry_date"))
+                nd_ = parse_date(case.get("notice_date"))
+                nper = re.search(r"(\d+)\s*(?:\([a-z\s-]+\)\s*)?days?", str(case.get("notice_period") or ""), re.I)
+                if exp_ and nd_ and nper:
+                    from datetime import timedelta as _td
+                    last_ = exp_ - _td(days=int(nper.group(1)))
+                    if nd_ <= last_:
+                        li.append(f"This notice is given more than {nper.group(1)} days before the expiry of the "
+                                  f"Agreement, the last date for it under Clause {cl} being {fmt_date(last_)}.")
+                if exp_:
+                    li.append(f"Until {fmt_date(exp_)}, the Agreement shall continue in force and each party "
+                              "shall continue to perform its obligations under it.")
                 lead = "Upon expiry, you are called upon"
                 wd_raw = str(case.get("wind_down") or "")
                 dues_txt = str(case.get("dues") or "").strip()
@@ -1593,6 +1984,15 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 wlead, wsubs = C.fit_called_upon(case.get("wind_down"), case, "wind_down", lead + " to",
                                                  lead_noun="Upon expiry, the following shall apply",
                                                  effects=wd_effects)
+                # "within 30 (thirty) days" after expiry is a date: say it.
+                exp2 = parse_date(case.get("expiry_date"))
+                if exp2 and wsubs:
+                    from datetime import timedelta as _td
+
+                    def _by(m):
+                        return f"{m.group(0)} of expiry, that is, on or before {fmt_date(exp2 + _td(days=int(m.group(1))))}"
+                    wsubs = [re.sub(r"(?i)within\s+(\d+)\s*(?:\([a-z\s-]+\))?\s*days(?!\s+(?:of|from|after))",
+                                    _by, x, count=1) for x in wsubs]
                 if wsubs:
                     li.append((wlead, dict(sub=[_frag(x) for x in wsubs])))
                 elif wlead:
@@ -1609,6 +2009,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                       f"Companies Act, 1956, having its Registered Office at {ro}, engaged in the "
                       f"manufacture and sale of Tyres, Tubes and Flaps.")
             subject = f"Notice invoking Force Majeure under {agr} dated {dt}."
+            if str(case.get("noticee_cin") or "").strip() or is_llp(case):
+                li.append(parties_para(case, business=False))
             li.append(TP("fm", "The Company and you are parties to",
                          "The Company and you are parties to {{AGREEMENT_NAME}} dated {{AGREEMENT_DATE}} "
                          "(\"the Agreement\"), which contains a force majeure provision at Clause "
@@ -1619,7 +2021,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                             f"within the meaning of Clause {cl}."))
             aff = C.fit_affected(case.get("affected"), case)
             imp = C.fit_impact(case.get("impact"), case)
-            qty = [r for r in rows(case, "quantities") if str(r.get("period", "")).strip()]
+            qty = [r for r in rows(case, "quantities") if str(r.get("period") or "").strip()]
             aff_txt = ((aff or "As a direct consequence, the Company is prevented or delayed from "
                         "performing " + blank("affected obligations") + ".")
                        + (" " + imp if imp else " The expected impact and duration is "
@@ -1633,7 +2035,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 li.append((C.strip_end(lead_sent or "As a direct consequence, the Company is "
                                        "prevented or delayed from performing its obligations under "
                                        "the Agreement") + ", in respect of the following quantities:",
-                           dict(head=["Month / period", "Scheduled", "Delivered", "Pending", "Due date"],
+                           dict(head=["Month / period", "Scheduled", "Delivered", "Pending",
+                                      # a window is not a due date
+                                      "Delivery window" if any(re.search(r"\s[\u2013-]\s|\bto\b", str(r.get("due") or ""))
+                                                               for r in qty) else "Due date"],
                                 rows=[[r.get("period") or blank("month / period"),
                                        r.get("sched") or blank("scheduled quantity"),
                                        r.get("done") or "Nil",
@@ -1643,8 +2048,9 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                                      + [["Total", f"{tot['sched']:g}", f"{tot['done']:g}",
                                          f"{tot['pend']:g}", ""]])))
                 rest = " ".join(C.sentences(aff or "")[1:]).strip()
+                rest = re.sub(r"^Its\b", "The Company's", rest)
                 if imp:
-                    rest = (rest + " " + imp).strip()
+                    rest = (rest + " " + _restore_est(imp)).strip()
                 if rest:
                     li.append(rest)
             else:
@@ -1668,6 +2074,15 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             cont = C.fit_inline(C.contract_text(str(case.get("fm_continue") or "")))
             if cont:
                 li.append(C.cap_first(C.end_stop(cont)))
+                # The clause's cancellation right, quoted bare, reads as an invitation.
+                # Where the facts give an estimate shorter than its threshold, say so.
+                thr = re.search(r"(?i)more than\s+(\d+)\s*(?:\([a-z\s-]+\)\s*)?days", cont)
+                est = re.search(r"(?i)(?:approximately|about|around|estimated?\s+(?:at\s+)?)?\s*(\d+)\s*days?\s+"
+                                r"from\s+the\s+date\s+of\s+the\s+event", str(case.get("impact") or ""))
+                if thr and est and int(est.group(1)) < int(thr.group(1)):
+                    li.append(f"On the Company's present assessment, normal operations are expected to resume "
+                              f"within approximately {est.group(1)} days of the event, and the event is not "
+                              f"expected to continue for more than {thr.group(1)} days.")
             rlead, rsubs = C.fit_relief(case.get("relief"), case, cl)
             keep = " The Company will keep you informed and resume performance as soon as reasonably " \
                    "practicable."
@@ -1681,13 +2096,13 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
 
         elif kind == "price":
             subject = f"Notice of Price Revision effective {D(case,'effective_date')}."
-            basis = (f"Clause {case['clause_no']}" if str(case.get("clause_no", "")).strip()
+            basis = (f"Clause {case['clause_no']}" if str(case.get("clause_no") or "").strip()
                      else "the Company’s right to revise prices")
             li.append(f"CEAT Limited (“the Company”) supplies its Tyres, Tubes and Flaps (“Goods”) to you "
                       f"under {agr}" + (f" dated {fmt_date(case['agreement_date'])}"
-                                        if str(case.get("agreement_date", "")).strip() else "") + ".")
+                                        if str(case.get("agreement_date") or "").strip() else "") + ".")
             reason = C.fit_inline(C.house_self(str(case.get("reason") or ""))) or blank("reason for the revision")
-            pct = str(case.get("price_change_pct") or "").strip()
+            pct = str(case.get("price_change_pct") or "").strip().rstrip("%").strip()
             li.append(f"On account of {reason}, and in terms of {basis}, the Company hereby gives notice of "
                       f"a revision in the prices of the Goods"
                       + (f", by {pct}%," if pct and not rows(case, "prices") else "")
@@ -1700,10 +2115,35 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 return m.group(1) + "%" if abs(p / 100 - f) < 0.0051 else m.group(0)
             working = [re.sub(r"(\d+(?:\.\d+)?)\s*%\s*/\s*(0?\.\d+)\b", _one_pct, x)
                        for x in C.as_items(C.clean(case.get("price_working"))) if x.strip()]
+            # "Supply Agreement dated 01.10.2025, Clause 7.2: CRMI base…" and "Raw
+            # Material Index Sheet, month ended 30.11.2026: CRMI is…" carry the
+            # source of each figure the way a worksheet does, file name and all.
+            def _step(x):
+                m = re.match(r"(?i)^[^:]*?\b(?:agreement|contract)\b[^:]*?,\s*(clause\s+[\d.]+(?:\([a-z0-9]+\))*)\s*:\s*(.+)$", x)
+                if m:
+                    return f"under {m.group(1)[:1].upper()}{m.group(1)[1:]}, " + C.lower_first(m.group(2))
+                m = re.match(r"(?i)^[^:]*?\b(?:sheet|statement|report|index|workbook|file)\b[^:]*?,\s*"
+                             r"((?:for\s+the\s+)?(?:month|quarter|year|period)\s+(?:ended|ending)\s+[\d./-]+)\s*:\s*(.+)$", x)
+                if m:
+                    per = m.group(1)
+                    per = per if per.lower().startswith("for the") else "for the " + per
+                    return per + ", " + C.lower_first(m.group(2))
+                return x
+            working = [_step(x) for x in working]
+            working = [re.sub(r"(?i)\bvs\.?(?=\s)", "against", x) for x in working]
+            # "Percentage applied for this notice: 8" — a percentage line whose
+            # figure lost its % sign on the way out of the sheet.
+            working = [re.sub(r"(?i)^((?=.*\b(?:percent(?:age)?|rate of (?:increase|revision|change)|"
+                              r"increase|hike|revision)\b)[^:\d]*:\s*)(\d+(?:\.\d+)?)\s*$", r"\1\2%", x)
+                       for x in working]
+            # "Percentage applied for this notice: 8%" is a form field; a letter says it
+            working = [re.sub(r"^([A-Z][^:]{3,60}):\s*([\d.,]+%?)\s*$",
+                              lambda m: "the " + C.lower_first(m.group(1)) + " is " + m.group(2), x)
+                       for x in working]
             if working:
                 li.append(("The revision has been worked out as follows:",
                            dict(sub=[_frag(x) for x in C.punctuate(working, last=".")])))
-            prows = [r for r in rows(case, "prices") if str(r.get("sku", "")).strip()]
+            prows = [r for r in rows(case, "prices") if str(r.get("sku") or "").strip()]
             if prows:
                 li.append(("The revised prices are as follows:",
                            dict(head=["Product / SKU", "Existing price (INR)", "Revised price (INR)",
@@ -1721,6 +2161,13 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             else:
                 li.append("The revised prices are as follows: " + blank("price table, or the overall % change"))
             pre = C.fit_inline(C.house_self(str(case.get("pre_orders") or "")))
+            # "Clause 7.5: Orders accepted by the Supplier before…" recites the
+            # contract back at the buyer. Say its effect, citing the clause; the
+            # supplier in a CEAT price notice is CEAT.
+            mcl = re.match(r"(?i)^\s*(clause\s+[\d.]+(?:\([a-z0-9]+\))*)\s*[:\-\u2013]\s*(.+)$", pre)
+            if mcl:
+                pre = f"In terms of {mcl.group(1)[:1].upper()}{mcl.group(1)[1:]}, " + C.lower_first(mcl.group(2))
+            pre = re.sub(r"\bthe Supplier\b", "the Company", pre)
             after_ = (f"All orders accepted on or after {D(case,'effective_date')} shall be at the "
                       "revised prices.")
             if pre and re.search(r"\b(?:shall|will|are\s+to|is\s+to)\b", pre, re.I):
@@ -1732,8 +2179,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             else:
                 li.append(f"Orders placed and accepted before {D(case,'effective_date')} shall be "
                           + (pre or blank("treatment of pre-existing orders")) + ". " + after_)
-            li.append("All other terms and conditions of supply remain unchanged. This notice is without "
-                      "prejudice to the Company’s rights, all of which are expressly reserved.")
+            li.append(f"The prices under the Agreement stand revised to the above extent only, with effect "
+                      f"from {D(case,'effective_date')}. All other terms and conditions of supply remain "
+                      "unchanged. This notice is without prejudice to the Company’s rights, all of which are "
+                      "expressly reserved.")
 
     # ---------------------------------------------------------- assemble ---
     prior = _prior_para(kind, case, note) if kind in ("s138", "recovery", "breach", "termination") else ""
@@ -1807,7 +2256,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         blocks.append(Block("p", text=_final(prior)))
     for t in tail:
         blocks.append(Block("p", text=_final(t)))
-    place = str(case.get("jurisdiction", "")).strip()
+    place = str(case.get("jurisdiction") or "").strip()
     if kind == "recovery" and not place:
         # The recovery reference file: "default to CEAT's registered office unless
         # the user specifies otherwise".
@@ -1815,7 +2264,9 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         note(f"No place of jurisdiction was given, so it defaults to the courts at {place} (CEAT's "
              "registered office), as the recovery template directs. Change it if proceedings would be "
              "filed elsewhere.")
-    if place and kind in ("s138", "recovery", "cnd", "generic"):
+    # The contract notices carry it too when a place is given: the agreement's
+    # own jurisdiction clause is what the testers expected to see.
+    if place and kind in ("s138", "recovery", "cnd", "generic", "termination", "breach"):
         blocks.append(Block("p", text=_final(_jurisdiction(place))))
     blocks.append(Block("sig", text=sig_block(case)))
     encl = str(case.get("enclosures") or "").strip()
@@ -1840,7 +2291,37 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
     for d in T.drift(kind) + T.drift("clause-library"):
         note(f"Template drift: the skill no longer contains the {d}, so the app's built-in copy was used. "
              "Sync the skill and the app before issuing.")
-    return subject, blocks
+    _slips_pass(blocks)
+    return C.slips(subject), blocks
+
+
+def _slips_pass(blocks: list) -> None:
+    """compose.slips over every paragraph, list item and table cell, so a
+    table no longer carries an ISO date the paragraphs above it do not."""
+    def cells(rows_):
+        return [[C.slips(c, table=True) if isinstance(c, str) else c for c in r] for r in rows_]
+    for b in blocks:
+        if b.text:
+            b.text = C.slips(b.text)
+        if b.head:
+            b.head = [C.slips(h, table=True) if isinstance(h, str) else h for h in b.head]
+        if b.rows:
+            b.rows = cells(b.rows)
+        items = []
+        for it in b.items:
+            if isinstance(it, tuple):
+                txt, extra = it
+                extra = dict(extra or {})
+                if extra.get("sub"):
+                    extra["sub"] = [C.slips(x) for x in extra["sub"]]
+                if extra.get("rows"):
+                    extra["rows"] = cells(extra["rows"])
+                items.append((C.slips(txt), extra))
+            elif isinstance(it, str):
+                items.append(C.slips(it))
+            else:
+                items.append(it)
+        b.items = items
 
 
 # --------------------------------------------------------------------------
@@ -2206,32 +2687,47 @@ def _empty_body(doc) -> None:
         body.remove(child)
 
 
-def _field(paragraph, instr: str, size=8):
-    """A Word field, so the page number is live rather than typed."""
+def _field(paragraph, instr: str, size=8, cached: str = ""):
+    """A Word field, so the page number is live rather than typed.
+
+    Word and LibreOffice work the number out as they lay the page. A viewer
+    that does not (a browser or mail preview) shows the stored result, and
+    without one the testers saw "Page of" with no numbers; `cached` is that
+    stored result."""
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Pt
     run = paragraph.add_run()
     run.font.size = Pt(size)
-    begin = OxmlElement("w:fldChar")
-    begin.set(qn("w:fldCharType"), "begin")
+
+    def fld(kind_):
+        e = OxmlElement("w:fldChar")
+        e.set(qn("w:fldCharType"), kind_)
+        return e
     txt = OxmlElement("w:instrText")
     txt.set(qn("xml:space"), "preserve")
     txt.text = f" {instr} "
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    run._r.append(begin)
+    run._r.append(fld("begin"))
     run._r.append(txt)
-    run._r.append(end)
-    return run
+    run._r.append(fld("separate"))
+    shown = OxmlElement("w:t")
+    shown.text = cached or "1"
+    run._r.append(shown)
+    run._r.append(fld("end"))
+    return shown
 
 
-def _page_furniture(doc, lh: dict, art: dict, subject: str) -> None:
-    """The letterhead on page 1, a slim running head after it, and a footer.
+def _page_furniture(doc, lh: dict, art: dict, subject: str):
+    """The letterhead at the top of page 1 and one footer on every page.
 
-    Without this the letterhead was three paragraphs at the top of the body:
-    it appeared once, there were no page numbers, and CEAT's own artwork had
-    nowhere to go.
+    October's builder put the letterhead in a first-page header and a running
+    head ("CEAT Limited — <subject>") on the pages after it. Word shows those
+    one at a time, but viewers that ignore "different first page" show both:
+    the testers saw a second title line above the date, cut off mid-word, and
+    "Page of" printed twice. The letterhead is now the first lines of the
+    body, there is no running head, and there is a single footer, so every
+    viewer shows the same page. Returns the NUMPAGES result for to_docx to
+    fill in once the length is known.
     """
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt, RGBColor, Cm
@@ -2264,56 +2760,67 @@ def _page_furniture(doc, lh: dict, art: dict, subject: str) -> None:
         return p
 
     section = doc.sections[0]
-    section.different_first_page_header_footer = True
+    section.different_first_page_header_footer = False
+    for part in (section.header, section.footer):
+        for p in list(part.paragraphs):           # a fresh document gives one empty one
+            p._p.getparent().remove(p._p)
+    section.header.add_paragraph()                # Word wants one, even if empty
 
-    # --- page 1: the letterhead -------------------------------------------
-    first = section.first_page_header
-    for p in list(first.paragraphs):             # a fresh document gives one empty one
-        p._p.getparent().remove(p._p)
+    # --- page 1: the letterhead, as the first lines of the body -------------
+    drawn = False
     if art.get("logo"):
-        p = first.add_paragraph()
+        p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_after = Pt(6)
         try:
             p.add_run().add_picture(str(art["logo"]),
                                     width=Cm(float(art.get("logo_width_cm") or 16.0)))
+            drawn = True
         except Exception:
             # Unreadable artwork must never cost the notice its letterhead.
-            line(first, lh["name"], size=15, bold=True, after=2)
-            line(first, lh["address"], size=9)
-            line(first, lh["meta"], size=8, border=True, after=10)
-    else:
-        line(first, lh["name"], size=15, bold=True, after=2)
-        line(first, lh["address"], size=9)
-        line(first, lh["meta"], size=8, border=True, after=10)
-
-    # --- page 2 onwards: a running head, not the whole letterhead ----------
-    cont = section.header
-    for p in list(cont.paragraphs):
-        p._p.getparent().remove(p._p)
-    head = (subject or "").strip().rstrip(".")
-    if len(head) > 90:
-        head = head[:87].rstrip() + "…"
-    line(cont, f"{lh['name']}" + (f" — {head}" if head else ""),
-         size=8, grey=True, border=True, after=10)
+            p._p.getparent().remove(p._p)
+    if not drawn:
+        line(doc, lh["name"], size=15, bold=True, after=2)
+        line(doc, lh["address"], size=9)
+        line(doc, lh["meta"], size=8, border=True, after=10)
 
     # --- every page: the footer -------------------------------------------
-    for foot in (section.first_page_footer, section.footer):
-        for p in list(foot.paragraphs):
-            p._p.getparent().remove(p._p)
-        if art.get("footer"):
-            line(foot, art["footer"], size=7, grey=True, after=2)
-        p = foot.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_after = Pt(0)
-        r = p.add_run("Page ")
-        r.font.size = Pt(8)
-        r.font.color.rgb = RGBColor(0x70, 0x70, 0x70)
-        _field(p, "PAGE")
-        r = p.add_run(" of ")
-        r.font.size = Pt(8)
-        r.font.color.rgb = RGBColor(0x70, 0x70, 0x70)
-        _field(p, "NUMPAGES")
+    # A filed notice is read page by page, so every page still says what it
+    # is — at the foot, where it cannot pass for a second title, and cut at a
+    # word, not mid-word ("default in paym…").
+    foot = section.footer
+    head = re.sub(r"\s*\((?:Rupees|Rs\.?)[^)]*\)", "", (subject or "")).strip().rstrip(".")
+    if len(head) > 90:
+        head = head[:88].rsplit(" ", 1)[0].rstrip(" ,;:—-") + " …"
+    line(foot, f"{lh['name']}" + (f" — {head}" if head else ""), size=7, grey=True, after=1)
+    if art.get("footer"):
+        line(foot, art["footer"], size=7, grey=True, after=2)
+    p = foot.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_after = Pt(0)
+    r = p.add_run("Page ")
+    r.font.size = Pt(8)
+    r.font.color.rgb = RGBColor(0x70, 0x70, 0x70)
+    _field(p, "PAGE", cached="1")
+    r = p.add_run(" of ")
+    r.font.size = Pt(8)
+    r.font.color.rgb = RGBColor(0x70, 0x70, 0x70)
+    return _field(p, "NUMPAGES", cached="1")
+
+
+def _estimate_pages(doc) -> int:
+    """Roughly how many pages the notice runs to: about 70 characters a line
+    and 42 lines a page (11 pt Georgia, 1.35 spacing, the house margins),
+    tables by row. Fitted to LibreOffice's page count for every type's test
+    notice; Word and LibreOffice replace it with the real count anyway."""
+    import math
+    lines = 0.0
+    for p in doc.paragraphs:
+        t = p.text or ""
+        lines += max(1, math.ceil(len(t) / 70)) + 0.4
+    for t in doc.tables:
+        lines += 1.6 * len(t.rows) + 1
+    return max(1, math.ceil(lines / 42))
 
 
 def to_docx(kind: str, case: dict, edits: dict | None = None,
@@ -2400,23 +2907,24 @@ def to_docx(kind: str, case: dict, edits: dict | None = None,
     # ---- letterhead ------------------------------------------------------
     # Three sources, in order: CEAT's Word template (already applied above and
     # carrying its own header), their header artwork, or the text block in
-    # house-style.md. The letterhead sits in the first-page header rather than
-    # in the body, so a two-page notice no longer loses it on page 2 — a notice
-    # that gets filed is read page by page.
+    # house-style.md, as the first lines of the body (see _page_furniture).
+    numpages = None
     if not art.get("template"):
-        _page_furniture(doc, lh, art, subject)
+        numpages = _page_furniture(doc, lh, art, subject)
 
     for b in blocks:
         if b.kind == "ol":
             for i, it in enumerate(b.items, 1):
                 text, tbl = (it if isinstance(it, tuple) else (it, None))
                 p = doc.add_paragraph(style="List Number")
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 p.paragraph_format.space_after = Pt(7)
                 p.paragraph_format.line_spacing = 1.35
                 p.add_run(str(text))
                 if tbl and tbl.get("sub"):
                     for j, sub in enumerate(tbl["sub"]):
                         sp = doc.add_paragraph()
+                        sp.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                         sp.paragraph_format.left_indent = Inches(0.6)
                         sp.paragraph_format.space_after = Pt(5)
                         sp.paragraph_format.line_spacing = 1.35
@@ -2428,17 +2936,22 @@ def to_docx(kind: str, case: dict, edits: dict | None = None,
         elif b.kind == "list":
             for j, it in enumerate(b.items):
                 lp = doc.add_paragraph()
+                lp.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 lp.paragraph_format.left_indent = Inches(0.4)
                 lp.paragraph_format.space_after = Pt(5)
                 lp.paragraph_format.line_spacing = 1.35
                 lp.add_run(f"({chr(97 + j)})\t{it}")
         elif b.kind in ("stamp", "subject"):
-            para(b.text, bold=True, underline=b.underline, size=10.5, space_after=4)
+            para(b.text, bold=True, underline=b.underline, size=11, space_after=4)
         elif b.kind in ("addr", "sig"):
             para(b.text, space_after=14)
         else:
-            para(b.text)
+            para(b.text, align=WD_ALIGN_PARAGRAPH.JUSTIFY)
 
+    if numpages is not None:
+        # Word and LibreOffice count the pages themselves; this is only what a
+        # viewer that does not count is shown instead of a blank.
+        numpages.text = str(_estimate_pages(doc))
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

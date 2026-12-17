@@ -15,7 +15,7 @@ from . import draft as DRAFT
 from . import schema as SCHEMA
 from . import skill_loader as SK
 from .config import MAX_DOC_CHARS, MAX_SHEET_ROWS
-from .schema import CRITICAL, TABLE_COLS, effective, is_filled, label, part_paid, rows
+from .schema import CRITICAL, POSTAL_MODES, TABLE_COLS, effective, is_filled, label, part_paid, rows
 from .words import (find_dates as parse_dates_raw, fmt_amount, fmt_date, parse_date, to_float,
                     to_words, words_key)
 
@@ -160,6 +160,28 @@ def missing_optional_keys(kind: str, case: dict) -> list[str]:
     return [k for k in wanted if k not in crit and not is_filled(case, k)]
 
 
+# Words copied in from CEAT's own notes that the other side should never read:
+# a file name, "internal email", "No CEAT record found", a checker's remark.
+_INTERNAL = re.compile(
+    r"(?i)\b(?:internal\s+(?:e-?mail|mail|note|memo|record|audit|approval|discussion)s?"
+    r"|no\s+ceat\s+record(?:s)?\s+(?:was\s+|were\s+)?found|authority\s+confirmed"
+    r"|read\s+from\s+(?:the\s+)?(?:sheet|file|attachment|upload|document|pdf|excel)"
+    r"|[\w()&.-]+\.(?:xlsx|xlsm|xls|csv|pdf|docx?|msg|eml|png|jpe?g)\b"
+    r"|as\s+per\s+(?:the\s+)?(?:tracker|mis|sap\s+dump)|to\s+be\s+(?:checked|confirmed)\s+by\s+legal"
+    r"|tbc|tbd)\b")
+
+
+def internal_words(text: str) -> list[str]:
+    """Each distinct internal phrase in the finished notice, as written."""
+    seen, out = set(), []
+    for m in _INTERNAL.finditer(text or ""):
+        k = m.group(0).lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(m.group(0))
+    return out
+
+
 def validate(kind: str, case: dict, docs=None) -> Report:
     r = Report()
     # The notice as it will print, built once. Checklist items are asserted
@@ -177,6 +199,11 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         draft_notes.append(f"The notice could not be built for checking: "
                            f"{type(exc).__name__}: {exc}")
     said = (draft_text or "").lower()
+    late_lines = []
+    if kind == "s138":
+        # build() leaves out a cheque whose window has closed when others are in
+        # time; check the notice it actually drafts, not the one it refused.
+        case, late_lines = SCHEMA.drop_late_cheques(case)
     case = effective(kind, case)          # a fact on every cheque row counts as known
     ref = SK.notice_ref(kind)
     add_flag = lambda sev, t: r.flags.append((sev, t))
@@ -212,7 +239,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         who = case.get("signatory_name") or "the named signatory"
         add_flag("warn", f"Signing authority not confirmed — check that {who} is currently "
                          f"authorised to sign this notice type.")
-    prior = str(case.get("prior", "")).strip().lower()
+    prior = str(case.get("prior") or "").strip().lower()
     if kind in ("s138", "recovery", "breach", "termination") and (not prior or prior.startswith("don")):
         # The skill: if the user doesn't know whether a prior notice exists, say so
         # rather than assuming none. The app used to pre-answer this "No".
@@ -224,6 +251,12 @@ def validate(kind: str, case: dict, docs=None) -> Report:
                          "confined to the current instrument.")
     add_flag("info", "Statutory provisions come from CEAT's approved wording. Verify each against "
                      "India Code or India Kanoon before issue; this app does not fetch live statutes.")
+    if draft_text and not str(case.get("our_ref") or "").strip():
+        add_flag("info", "No reference number was given, so the notice carries none. Add CEAT's own "
+                         "reference (e.g. CEAT/LEGAL/BP/2026/044) if the department numbers its notices.")
+    for hit in internal_words(draft_text):
+        add_flag("warn", f"The notice still carries internal wording: “{hit}”. The other side should "
+                         "not see this; rewrite or remove it before issue.")
 
     # ---- 3a. verbatim checklist from the skill itself ---------------------
     # The pass/fail checks below are hand-coded per notice type and can drift
@@ -241,11 +274,11 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         # Without this the draft silently falls through to the proprietorship
         # wording, which misdescribes a company and drops the Section 141 case
         # against its directors.
-        if not str(case.get("noticee_type", "")).strip():
+        if not str(case.get("noticee_type") or "").strip():
             r.blockers.append("Noticee type is not set. A company drafted as a proprietorship "
                               "misdescribes the drawer and leaves Section 141 unpleaded. "
                               "Choose company or sole proprietor.")
-        elif str(case.get("noticee_type", "")).startswith(("Company","Partnership")) and not rows(case, "directors"):
+        elif str(case.get("noticee_type") or "").startswith(("Company","Partnership")) and not rows(case, "directors"):
             r.blockers.append("The drawer is a company but no director is named as a noticee. "
                               "Section 141 liability cannot be pleaded against an unnamed director, "
                               "and the subject line of this notice cites Section 141.")
@@ -280,7 +313,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         if paid and paid >= chq_total > 0:
             r.blockers.append("The part-payment recorded is equal to or more than the cheque total — "
                               "there is nothing left to demand under Section 138. Check the figures.")
-        if str(case.get("jurisdiction", "")).strip():
+        if str(case.get("jurisdiction") or "").strip():
             add_flag("warn", f"Jurisdiction is stated as {case['jurisdiction']}. In a cheque case the court "
                              "is generally where CEAT's bank branch that collected the cheque is located — "
                              "confirm the cheque was presented through a branch there.")
@@ -293,11 +326,11 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         memos = []          # (label, date, exact) — exact=False means the return
         for i, c in enumerate(chq, 1):          # date stood in for a missing memo date
             lbl = str(c.get("no") or f"cheque {i}")
-            d = parse_date(str(c.get("memo", "")).strip() or case.get("memo_date"))
+            d = parse_date(str(c.get("memo") or "").strip() or case.get("memo_date"))
             if d:
                 memos.append((lbl, d, True))
                 continue
-            d = parse_date(str(c.get("dis", "")).strip() or case.get("dishonour_date"))
+            d = parse_date(str(c.get("dis") or "").strip() or case.get("dishonour_date"))
             if d:
                 memos.append((lbl, d, False))
         if not memos:
@@ -306,6 +339,12 @@ def validate(kind: str, case: dict, docs=None) -> Report:
                 memos.append(("", d, bool(parse_date(case.get("memo_date")))))
         approx = any(not e for _, _, e in memos)
 
+        if late_lines:
+            add_flag("crit", "Left out of this notice, as the 30-day window under proviso (b) to Section 138 "
+                             "has closed for it: " + "; ".join(late_lines) + ". The demand was reduced by "
+                             "its amount. Invoices listed against it stay in the invoice table — remove any "
+                             "that relate only to it. The lawyer should confirm before issue; that sum can "
+                             "still be recovered as a civil debt.")
         add_flag("warn", "VERIFY: confirm this notice goes out within the statutory period running from "
                          "receipt of each bank dishonour memo, and that a 15-day demand period is correct "
                          "for this case. The window runs from receipt of the memo, not its date.")
@@ -353,8 +392,8 @@ def validate(kind: str, case: dict, docs=None) -> Report:
                      + ". Verify against the statute and the actual dates of receipt.")
 
         if len(chq) > 1:
-            facts_ok = all(str(c.get("dis", "")).strip() or case.get("dishonour_date") for c in chq) and \
-                       all(str(c.get("memo", "")).strip() or case.get("memo_date") for c in chq)
+            facts_ok = all(str(c.get("dis") or "").strip() or case.get("dishonour_date") for c in chq) and \
+                       all(str(c.get("memo") or "").strip() or case.get("memo_date") for c in chq)
             chk("pass" if facts_ok else "fail",
                 "Each cheque has its own return date and bank memo date recorded.")
             add_flag("info", f"This notice covers {len(chq)} cheques. Each is a separate cause of action "
@@ -416,7 +455,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
             add_flag("warn", f"The balance is stated as on {fmt_date(ao)}, {(nd - ao).days} days before the "
                              "notice date. Confirm no payments or credit notes have come in since.")
         pref = str(case.get("prior_ref") or "")
-        if str(case.get("prior", "")).lower().startswith("y") and pref:
+        if str(case.get("prior") or "").lower().startswith("y") and pref:
             overlap = [str(x.get("ref")) for x in rows(case, "soa") if str(x.get("ref") or "").strip()
                        and str(x.get("ref")).strip() in pref]
             if overlap:
@@ -437,13 +476,13 @@ def validate(kind: str, case: dict, docs=None) -> Report:
             r.blockers.append(f"The incoming notice has {numbered} numbered paragraphs but only "
                               f"{len(paras)} have responses. Every paragraph must be answered.")
         for p in paras:
-            if str(p.get("stance", "")).startswith("Admit"):
+            if str(p.get("stance") or "").startswith("Admit"):
                 add_flag("warn", f"Para {p.get('n')} is a limited admission — a legal decision with "
                                  "consequences in a later complaint. The lawyer must confirm it.")
-        if any(str(p.get("stance", "")).startswith("Admit") for p in paras) and case.get("blk_c") is not False:
+        if any(str(p.get("stance") or "").startswith("Admit") for p in paras) and case.get("blk_c") is not False:
             add_flag("crit", "A limited admission is being made while the no-privity block is still "
                              "included. Review — they can contradict each other.")
-        if not str(case.get("inspection", "")).strip():
+        if not str(case.get("inspection") or "").strip():
             add_flag("warn", "VERIFY: no inspection finding was supplied, so none is asserted in the reply.")
         # The consumer's slot must hold the consumer. The model once filled it with
         # CEAT's own name and Worli address, and nothing caught it.
@@ -472,7 +511,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         if not str(case.get("dealer_authorised") or "").strip():
             add_flag("warn", "Answer ‘Is that dealer an authorised CEAT dealer?’ — block C depends on it.")
         for p in paras:
-            if not str(p.get("stance", "")).strip():
+            if not str(p.get("stance") or "").strip() and not DRAFT.threat_para(p):
                 r.blockers.append(f"Para {p.get('n')} has no stance (admit / deny / not aware). Every "
                                   "paragraph needs one.")
         chk("pass" if case.get("notice_date") else "fail",
@@ -485,7 +524,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         if gap is not None and gap > 60:
             add_flag("crit", f"The cure period lapsed {gap} days ago. A gap this long invites an argument "
                              "that CEAT affirmed the contract — consider a fresh cure notice first.")
-        if str(case.get("dues", "")).strip():
+        if str(case.get("dues") or "").strip():
             add_flag("warn", "This termination also asserts dues. Confirm whether a separate recovery or "
                              "cure notice should go first — bundling can undercut both.")
         chk("pass" if case.get("clause_no") else "fail", "Termination clause cited.")
@@ -505,7 +544,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     # A proprietorship is not a separate legal person: the notice must name the
     # proprietor. The breach notice went out to "M/s Deccan Auto Tyres,
     # Proprietor, M/s Deccan Auto Tyres" with no person named at all.
-    if kind != "consumer" and str(case.get("noticee_type", "")).startswith("Individual"):
+    if kind != "consumer" and str(case.get("noticee_type") or "").startswith("Individual"):
         nm, fm = str(case.get("noticee_name") or "").strip(), str(case.get("firm_name") or "").strip()
         # "M/s" marks a firm; "Ms." / "Ms" is a woman's honorific. The old pattern
         # (m/?s) matched both, and blocked a proprietor named "Ms. Anu Valsan".
@@ -532,7 +571,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     if kind == "termination":
         ocl = str(case.get("obligation_clause") or "").strip()
         tcl = str(case.get("clause_no") or "").strip()
-        if str(case.get("ground", "")).startswith("Breach"):
+        if str(case.get("ground") or "").startswith("Breach"):
             chk("pass" if ocl else "fail", "The clause imposing the obligation is identified.")
             if ocl and tcl and ocl == tcl:
                 add_flag("warn", f"The obligation and the right to terminate are both cited to Clause "
@@ -872,6 +911,20 @@ def validate(kind: str, case: dict, docs=None) -> Report:
                         r.blockers.append(
                             f"The discount lapses on {fmt_date(by)}, on or before the date of the "
                             "notice itself. It would be expired when the notice is served.")
+                    elif nd:
+                        # A notice in the post arrives days after its date. An offer that
+                        # lapses a day after delivery is not a real offer.
+                        mode_ = str(case.get("mode") or "").upper()
+                        transit = 4 if any(m in mode_ for m in POSTAL_MODES) and "EMAIL" not in mode_ \
+                            and "WHATSAPP" not in mode_ else (1 if mode_ else 4)
+                        left = (by - nd).days - transit
+                        if left < 5:
+                            add_flag("crit",
+                                     f"The discount lapses on {fmt_date(by)}, {(by - nd).days} day(s) after the "
+                                     f"notice date. Allowing about {transit} day(s) for delivery"
+                                     + (" by post" if transit > 1 else "") + f", that leaves the noticee "
+                                     f"{max(left, 0)} day(s) to arrange payment. Give at least a week after "
+                                     "delivery, or send it by email as well.")
                     # The offer must not outlive the demand period it sits beside.
                     days = _demand_days(kind, case, draft_text)
                     if nd and days:
@@ -892,7 +945,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     # Compared on the number words alone: a missing "Rupees" prefix or "Only"
     # is a formatting difference that house_words() fixes at draft time, not a
     # mismatch between the figure and the words.
-    if amt and str(case.get("amount_words", "")).strip():
+    if amt and str(case.get("amount_words") or "").strip():
         if words_key(case["amount_words"]) != words_key(to_words(amt)):
             r.blockers.append(f"The amount in words does not match the figure. INR {fmt_amount(amt)} reads "
                               f"as “{to_words(amt)}”, but the notice would say “{case['amount_words']}”.")

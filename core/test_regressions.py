@@ -827,7 +827,7 @@ def _hosted_price(**kw):
 
 def test_price_working_prints_each_percentage_once():
     t = text("price", _hosted_price())
-    assert "Variation vs Base Price: 17.84%" in t and "0.1783" not in t
+    assert "the variation against Base Price is 17.84%" in t and "0.1783" not in t
     assert "10%; threshold crossed" in t and "/ 0.1" not in t
 
 
@@ -1060,3 +1060,320 @@ def test_no_key_reader_takes_the_other_party_from_the_agreement():
     f = A.deterministic("price", {}, [extract("Rate Contract.txt", co.replace(
         "represented by its Director", "represented herein by its partners Mr. A and Mr. B").encode())])
     assert f.values["noticee_address"] == "E-112, Road No. 9, Jaipur – 302013, Rajasthan"
+
+
+# Gaps the testers listed on 16.12.2026, fixed across every type.
+def test_last_pass_puts_right_the_small_slips():
+    assert C.slips("invoice dated 2026-11-21 for m/s Highway Tyres") == \
+        "invoice dated 21.11.2026 for M/s Highway Tyres"
+    assert C.slips("2026-11-21", table=True) == "21.11.2026"
+    assert C.slips("ran INR 42,000/- to INR 55,000/- kilometres") == "ran 42,000 to 55,000 kilometres"
+    assert C.slips("a declared value of 4120000 was lost") == "a declared value of INR 41,20,000/- was lost"
+    assert C.slips("A. K. Pathak, Advocate, Advocate") == "A. K. Pathak, Advocate"
+    # a city named twice in an address is not a slip
+    assert C.slips("Pune, Pune District") == "Pune, Pune District"
+    assert C.money_full("tyres ran from 42,000 to 55,000 kilometres") == \
+        "tyres ran from 42,000 to 55,000 kilometres"
+
+
+def test_dealer_as_a_modifier_is_not_turned_into_you():
+    assert C.house_you("to hand over the dealer board and signage")[0] == \
+        "to hand over the dealer board and signage"
+    assert C.house_you("as per the Dealer Agreement the Dealer has")[0] == \
+        "as per the Dealer Agreement you have"
+
+
+def test_prior_notice_answer_given_as_a_sentence_reads_as_one():
+    from core import fixtures as F
+    t = D.to_text("recovery", dict(F.RECOVERY_FIXED))
+    assert "pertains solely to this notice" not in t
+    assert ("This notice pertains solely to the outstanding invoices set out in the statement of account "
+            "and the amount/relief claimed herein does not include the dishonoured cheque no. 004512 "
+            "issued against invoice CEAT/CH/2026/0298, which is the subject of our separate notice "
+            "dated 20.06.2026.") in t
+
+
+def test_a_percentage_line_keeps_its_percent_sign():
+    t = text("price", _hosted_price(price_working="Percentage applied for this notice: 8"))
+    assert "the percentage applied for this notice is 8%" in t
+    t = text("price", _hosted_price(prices=[], price_change_pct="8%"))
+    assert "8%%" not in t and "by 8%," in t
+
+
+def test_signature_drops_internal_remarks():
+    t = text("price", _hosted_price(
+        signatory_name="Sameer Khan, Senior Manager – Legal. Authority confirmed.",
+        signatory_desig="Senior Manager – Legal"))
+    assert "Authority confirmed" not in t
+    assert t.count("Senior Manager – Legal") == 1
+
+
+# ---------------------------------------------------------------------------
+# Tester cases of 16.12.2026 (Brahmaputra, Konark, Shivneri, Sahyadri, Sandhu,
+# Vindhya, Tapti, Malabar), cut down to the point each one tested.
+def _chq(no, amt, memo, pres=""):
+    return dict(no=no, date=memo, amt=amt, bank="Axis Bank, Guwahati", pres=pres, dis=memo,
+                reason="Funds Insufficient", memo=memo)
+
+
+def _s138(**kw):
+    from core import fixtures as F
+    c = dict(F.S138_FIXED)
+    c.update(kw)
+    return c
+
+
+def test_a_time_barred_cheque_is_left_out_not_the_whole_notice():
+    from core import validate as V
+    c = _s138(notice_date="2026-12-16", amount="985000",
+              cheques=[_chq("772110", "300000", "2026-08-25"), _chq("772131", "385000", "2026-11-20"),
+                       _chq("772140", "300000", "2026-11-26")])
+    t = text("s138", c)
+    assert "772110" not in t and "INR 6,85,000/-" in t
+    r = V.validate("s138", c)
+    assert not r.blockers
+    assert any("772110" in f[1] and "Left out" in f[1] for f in r.flags if f[0] == "crit")
+    # all three late: nothing to draft on, so it still blocks
+    late = _s138(notice_date="2026-12-16", cheques=[_chq("1", "100", "2026-08-01"), _chq("2", "100", "2026-08-02")])
+    assert V.validate("s138", late).blockers
+
+
+def test_cheque_notice_says_it_is_in_time_and_gives_each_presentation_date():
+    c = _s138(notice_date="2026-12-16", amount="625000",
+              cheques=[_chq("772104", "350000", "2026-11-24", "2026-11-18"),
+                       _chq("772118", "275000", "2026-11-28", "2026-11-24")])
+    t = text("s138", c)
+    assert "issued within 30 (thirty) days of receipt of the information from the bank" in t
+    assert "Cheque No. | Presented on | Returned unpaid on" in t and "772104 | 18.11.2026" in t
+    assert "Total |  | 6,25,000 |" in t
+
+
+def test_an_llp_is_not_called_a_partnership_firm():
+    c = _s138(noticee_type="Partnership + partners", noticee_name="M/s Brahmaputra Auto LLP",
+              noticee_cin="AAH-7721", directors=[dict(name="Mr. A"), dict(name="Ms. B")])
+    t = text("s138", c)
+    assert "(LLPIN AAH-7721), are a limited liability partnership incorporated under the Limited " \
+           "Liability Partnership Act, 2008" in t
+    assert "designated partners" in t and "Designated Partner, M/s Brahmaputra Auto LLP" in t
+    assert "Indian Partnership Act" not in t and "obligations of the said firm" not in t
+
+
+def test_a_label_is_not_printed_as_the_dealing_paragraph():
+    c = _s138(background="m/s Brahmaputra Auto LLP, Guwahati, Dealer Code CEAT/E/GHY/0318")
+    t = text("s138", c)
+    assert "That m/s" not in t
+    assert "a dealer of the Company at Guwahati, under Dealer Code CEAT/E/GHY/0318." in t
+
+
+def _konark(**kw):
+    c = dict(noticee_type="Company + directors", noticee_name="M/s KONARK ROADLINES PRIVATE LIMITED",
+             noticee_address="Plot N1/142, Nayapalli, Bhubaneswar 751015", directors=[dict(name="Mr. B. K. Nayak")],
+             agreement_name="Transport Services Agreement", agreement_date="2025-04-15", clause_no="9.1 and 11.1",
+             obligation="The Transporter was required to maintain, at its own cost, a goods-in-transit policy. "
+                        "The Transporter was also not to sub-contract the services without consent.",
+             breach_facts="The policy lapsed on 2026-10-31. A fire at the Transporter's godown on 2026-11-21 "
+                          "destroyed goods with declared value 4120000. The internal email dated 2026-12-14 "
+                          "also records that the Transporter sub-contracted the Raipur lanes.",
+             cure_period="30 (THIRTY) days", amount="4120000",
+             schedule=[dict(ref="KRL/2026/4411", date="2026-11-08", amt="4120000",
+                            finding="lost in godown fire on 2026-11-21")],
+             prior="No", signatory_name="Ramesh Iyer, General Manager – Legal",
+             signatory_desig="General Manager – Legal", authority_confirmed=True, notice_date="2026-12-16")
+    c.update(kw)
+    return c
+
+
+def test_a_loss_claim_is_not_called_dues_and_money_does_not_cure_the_breach():
+    t = text("breach", _konark())
+    assert "default in payment of outstanding dues" not in t
+    assert "claim of INR 41,20,000/- (Rupees Forty One Lakh Twenty Thousand Only) for loss" in t
+    assert "remedy/cure the aforesaid breach within 30 (THIRTY) days from the date of receipt of this notice." in t
+    assert "Payment of this sum shall not by itself cure the breach." in t
+    assert "by paying to the Company" not in t
+
+
+def test_breach_notice_speaks_to_the_transporter_as_you():
+    t = text("breach", _konark())
+    assert "engaged in the business of transportation of goods" in t
+    assert "The Transporter" not in t and "you were required to maintain, at your own cost" in t
+    assert "You were also not to sub-contract" in t
+    assert "breach of the said obligations" in t
+    assert "internal email" not in t and "It has also come to the Company's notice that you sub-contracted" in t
+    assert "declared value INR 41,20,000/-" in t
+    assert "lost in godown fire on 21.11.2026" in t and "2026-11-21" not in t
+    assert "Ramesh Iyer\nGeneral Manager – Legal" in t
+
+
+def test_reply_says_no_record_as_a_denial_and_answers_the_threat_to_sue():
+    from core import validate as V
+    from core import fixtures as F
+    c = dict(F.CONSUMER_FIXED)
+    c["paras"] = [dict(n="1", stance="Deny", text="CEAT internal record notes that the claimant runs a fleet. "
+                                                  "No CEAT record found of any complaint dated 03.05.2026."),
+                  dict(n="2", stance="", text="No reply called for. Para 2 is a statement of intention to sue.")]
+    t = text("consumer", c)
+    assert "No CEAT record found" not in t and "CEAT internal record" not in t
+    assert "Our records show that your client runs a fleet." in t
+    assert ("We have no record of any complaint dated 03.05.2026; the same is denied and your client is "
+            "put to strict proof thereof.") in t
+    assert "With reference to para 2 of the Said Notice, the same is merely a statement of your " \
+           "client's intention and calls for no reply" in t
+    assert not any("Para 2 has no stance" in b for b in V.validate("consumer", c).blockers)
+
+
+def test_reply_opening_does_not_make_a_firm_reside_and_states_the_record_whole():
+    from core import fixtures as F
+    c = dict(F.CONSUMER_FIXED)
+    c.update(client_name="M/s Shivneri Logistics, a proprietary concern of Mr. Dattatray Shinde",
+             client_relation="Proprietary concern operating a fleet of goods carriages",
+             client_address="Plot 14, Transport Nagar, Pune 411028", claim_date="2026-10-18",
+             inspection="inspection report TS/PN/2026/118 dated 08.11.2026 records that 3 tyres were "
+                        "accepted and 9 tyres were rejected",
+             goodwill="the 9 rejected tyres are retained at the dealer's premises")
+    t = text("consumer", c)
+    assert "having its place of business at Plot 14" in t and "residing at" not in t
+    assert "Proprietary concern operating" not in t
+    assert "item was found inspection report" not in t
+    assert "Inspection report TS/PN/2026/118 dated 08.11.2026 records that 3 tyres were accepted" in t
+    assert "The items not accepted are accordingly not eligible" in t
+    assert "we state that the 9 rejected tyres are retained" in t
+
+
+def test_figures_beside_money_words_are_written_as_money():
+    t = C.slips("Invoice total is 660000, comprising tyre amount INR 5,94,000/-, service 9600, and "
+                "CGST plus SGST 56400. Pune 411030; 12 tyres; in 2026; policy 445566.")
+    assert "Invoice total is INR 6,60,000/-" in t and "service INR 9,600/-" in t
+    assert "SGST INR 56,400/-" in t
+    assert "Pune 411030" in t and "12 tyres" in t and "in 2026" in t and "policy 445566" in t
+
+
+def _sahyadri(**kw):
+    c = dict(noticee_type="Company + directors", noticee_name="M/s Sahyadri Wheels Private Limited",
+             noticee_address="42/1180, Banerji Road, Kochi – 682018", directors=[dict(name="Mr. Joseph Mathew")],
+             agreement_name="Dealership Agreement", agreement_date="2024-07-01", clause_no="16.2",
+             subject_of="your appointment as dealer", ground="Convenience",
+             notice_period="90 (ninety) days' written notice", deposit_held="250000", dues="318000",
+             wind_down="pay all amounts then due", jurisdiction="Mumbai", prior="No",
+             signatory_name="Meena Marar", signatory_desig="General Manager – Legal",
+             authority_confirmed=True, notice_date="2026-12-16")
+    c.update(kw)
+    return c
+
+
+def test_termination_for_convenience_refunds_the_deposit_and_runs_from_the_notice_period():
+    from core import validate as V
+    t = text("termination", _sahyadri())
+    assert "by giving 90 (ninety) days' written notice, and has elected" in t
+    assert "take effect on the expiry of 90 (ninety) days from the date of receipt of this notice" in t
+    assert "Until the Effective Date, the Agreement shall continue" in t
+    assert "shall be refunded to you at the final settlement of accounts" in t
+    assert "appropriates" not in t and "INR 68,000" not in t
+    assert "subject to the jurisdiction of the courts at Mumbai" in t
+    assert "None" not in t and "Kochi – 682018" in t.split("Noticee No. 2")[1].split("Sub:")[0]
+    assert not V.validate("termination", _sahyadri()).blockers
+
+
+def _sandhu(**kw):
+    c = dict(noticee_type="Individual / sole proprietor", noticee_name="Mr. Harpreet Singh Sandhu",
+             firm_name="M/s Trident Tyre Mart", noticee_address="Shop No. 7–8, Gill Road, Ludhiana 141003",
+             dealer_code="CEAT/N/JAL/0229",
+             cnd_right="CEAT registered trade marks, Reg. No. 302411. CEAT's website carries original product "
+                       "descriptions and photographs belonging to the Company.",
+             cnd_acts="At M/s Trident Tyre Mart on 28.11.2026, the fascia board read \"CEAT AUTHORISED DEALER\". "
+                      "On 28.11.2026, a retreaded tyre bearing CEAT markings was bought.",
+             cnd_stop="representing the shop as an authorised CEAT dealer\nremove the fascia board",
+             cnd_cease_by="7 (SEVEN) days", cnd_undertaking="15 (FIFTEEN) days", prior="No",
+             signatory_name="Meena Marar", signatory_desig="General Manager – Legal",
+             authority_confirmed=True, notice_date="2026-12-16")
+    c.update(kw)
+    return c
+
+
+def test_cease_and_desist_puts_the_testers_missing_lines_in():
+    t = text("cnd", _sandhu())
+    assert "Dealer Code" not in t
+    assert "You are not an authorised dealer of the Company" in t
+    assert "Copyright subsists in the said content" in t
+    assert "has learnt that the following" not in t and "has learnt the following: At M/s" in t
+    assert "deliver up to the Company, or destroy" in t
+    assert "Nothing in this notice objects to the resale of genuine CEAT tyres" in t
+    assert "office and residential address" not in t and "carrying on business at Shop No." in t
+
+
+def test_non_renewal_says_it_is_in_time_and_dates_the_handover():
+    c = dict(noticee_type="Partnership + partners", noticee_name="M/s TAPTI WAREHOUSING LLP",
+             noticee_address="Jalgaon 425003", directors=[dict(name="Mr. R. Patil")],
+             agreement_name="Carrying and Forwarding Agent Agreement", agreement_date="2022-04-01",
+             expiry_date="2027-03-31", clause_no="3.2", intent="Do not renew", notice_period="60 (sixty) days",
+             wind_down="Clause 18.1(a): Hand over all goods then lying with the Agent within 30 (thirty) days;\n"
+                       "Clause 18.1(e): Remove all signage.",
+             prior="No", signatory_name="Meena Marar", signatory_desig="General Manager – Legal",
+             authority_confirmed=True, notice_date="2026-12-16")
+    t = text("renewal", c)
+    assert "limited liability partnership" in t and "carrying and forwarding and warehousing" in t
+    assert "stand expired by efflux of time on 31.03.2027" in t
+    assert "the last date for it under Clause 3.2 being 30.01.2027" in t
+    assert "Until 31.03.2027, the Agreement shall continue in force" in t
+    assert "(a) hand over all goods then lying with you within 30 (thirty) days of expiry, that is, on or " \
+           "before 30.04.2027 (Clause 18.1(a)); and" in t
+    assert "(b) remove all signage (Clause 18.1(e))." in t
+
+
+def test_force_majeure_two_events_estimate_and_cancellation_right():
+    from core import fixtures as F  # noqa: F401
+    c = dict(noticee_type="Company + directors", noticee_name="M/s MALABAR COACH WORKS LIMITED",
+             noticee_cin="U35202KL2016PLC045512", noticee_address="Kozhikode – 673586",
+             agreement_name="Supply Agreement", agreement_date="2025-04-01", clause_no="14",
+             direction="CEAT is invoking it", fm_date="2026-12-12",
+             fm_event="inundation following landfall of Cyclone Mithra; District Collector, Thane order "
+                      "directing closure of industrial units",
+             affected="its December 2026 deliveries", impact="Approximately 21 days from the date of the event, "
+             "i.e. on or about 02.01.2027, comprising de-watering 5 days, trial runs 4 days; estimate subject to "
+             "the Collector's order being lifted",
+             quantities=[dict(period="December 2026", sched="900", done="0", pend="900",
+                              due="14.12.2026 – 24.12.2026")],
+             mitigation="salvage being carried out", relief="suspension of obligations actually prevented",
+             fm_continue="If a Force Majeure event continues for more than 30 (thirty) days, the Buyer may cancel",
+             prior="No", signatory_name="Meena Marar", signatory_desig="General Manager – Legal",
+             authority_confirmed=True, notice_date="2026-12-16")
+    t = text("fm", c)
+    assert "a company incorporated under the Companies Act, 2013 (CIN U35202KL2016PLC045512)." in t
+    assert "the following events occurred: inundation following landfall of Cyclone Mithra, and an order of " \
+           "the District Collector, Thane directing closure" in t
+    assert "| Delivery window" in t
+    assert "de-watering" not in t
+    assert "The Company presently estimates that normal operations will resume approximately 21 days" in t
+    assert "is not expected to continue for more than 30 days" in t
+    assert "to confirm the following" not in t and "In consequence, the Company records the following:" in t
+
+
+def test_price_working_reads_as_a_letter():
+    t = text("price", _hosted_price(
+        reason="rubber/raw-material movement",
+        price_working="Supply Agreement dated 01.10.2025, Clause 7.2: CRMI base is 100.00\n"
+                      "Raw Material Index Sheet, month ended 30.11.2026: CRMI is 111.40",
+        pre_orders="Clause 7.5: Orders accepted by the Supplier before the effective date shall be supplied "
+                   "at the prevailing price."))
+    assert "rubber and raw material movement" in t
+    assert "under Clause 7.2, CRMI base is 100.00" in t
+    assert "for the month ended 30.11.2026, CRMI is 111.40" in t and "Index Sheet" not in t
+    assert "In terms of Clause 7.5, orders accepted by the Company before" in t
+    assert "stand revised to the above extent only, with effect from 01.11.2026" in t
+
+
+def test_recovery_uses_the_agreements_days_to_pay_and_flags_a_short_discount():
+    from core import fixtures as F
+    from core import validate as V
+    c = dict(F.RECOVERY_FIXED)
+    c.update(demand_days="15", notice_date="2026-12-16", discount_pct="10", discount_by="2026-12-21",
+             mode="BY SPEED POST")
+    assert "within 15 days from the date of receipt of this notice" in text("recovery", c)
+    flags = [f[1] for f in V.validate("recovery", c).flags if f[0] == "crit"]
+    assert any("lapses on 21.12.2026" in f and "by post" in f for f in flags)
+
+
+def test_internal_words_left_in_a_notice_are_flagged():
+    from core import validate as V
+    assert V.internal_words("see Highway_SOA.xlsx and the internal memo; Authority confirmed") == \
+        ["Highway_SOA.xlsx", "internal memo", "Authority confirmed"]
+    assert V.internal_words("the Company at www.ceat.com, Clause 4.1") == []

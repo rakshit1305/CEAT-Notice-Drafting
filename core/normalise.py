@@ -242,7 +242,7 @@ def _rows(key: str, v) -> list:
     """Table rows with their date and amount cells cleaned; anything else kept."""
     if not isinstance(v, list):
         return v
-    date_cols = {"date", "dis", "memo", "due"}
+    date_cols = {"date", "pres", "dis", "memo", "due"}
     money_cols = {"amt", "old", "nw"}
     out = []
     for r in v:

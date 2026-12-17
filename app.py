@@ -349,6 +349,7 @@ def boot():
     ss.setdefault("view", "console")        # console | admin
     ss.setdefault("filled", {})             # kind -> what the last reading filled, and from where
     ss.setdefault("upver", {})              # kind -> int, empties the uploader after a removal
+    ss.setdefault("wgen", {})               # kind -> int, a fresh set of question widgets
     for k in TYPES:
         ss.case.setdefault(k, default_case(k))
         ss.docs.setdefault(k, {})
@@ -374,6 +375,19 @@ def _forget_widgets():
         for k in [k for k in st.session_state.keys()
                   if isinstance(k, str) and k.startswith(f"w_{kind}_")]:
             del st.session_state[k]
+        # Dropping the keys is not enough in a real browser: a text box drawn
+        # again under the same key keeps the text it showed and sends it back
+        # on the next click. A cleared case took back the old instructions and
+        # answers that way, and a tester's new recovery notice carried another
+        # dealer's facts. New keys make the browser draw new, empty boxes.
+        gen = st.session_state.setdefault("wgen", {})
+        gen[kind] = gen.get(kind, 0) + 1
+
+
+def wkey(kind: str, name: str) -> str:
+    """The key of one question widget, renewed each time its case is replaced."""
+    g = st.session_state.get("wgen", {}).get(kind, 0)
+    return f"w_{kind}_{name}" + (f"_g{g}" if g else "")
 
 
 _forget_widgets()
@@ -393,7 +407,7 @@ def _apply_pending():
     nk = ss.pop("_kind_next", None)
     if nk in TYPES:
         ss.kind = nk
-        ss.pop("kind_radio", None)       # rebuilt from `kind` when it is drawn
+        ss["kgen"] = ss.get("kgen", 0) + 1       # rebuilt from `kind` when it is drawn
     qf = ss.pop("_qfilter_next", None)
     if qf:
         ss["qfilter"] = qf
@@ -540,7 +554,7 @@ def _load_matters(user: dict):
                key=lambda m: m["updated_at"], default=None)
     if last:
         ss.kind = last["notice_type"]
-        ss.pop("kind_radio", None)          # the type list is drawn from `kind`
+        ss["kgen"] = ss.get("kgen", 0) + 1          # the type list is drawn from `kind`
     ss["_loaded_for"] = user["id"]
 
 
@@ -755,7 +769,12 @@ with st.sidebar:
     _dot = {"approved": "🟢 ", "ns": "🟡 "}
     choice = st.radio("Notice type", order, index=order.index(KIND) if KIND in order else 0,
                       format_func=lambda k: _dot.get(TYPES[k]["tier"], "⚪ ") + TYPES[k]["name"],
-                      key="kind_radio", label_visibility="collapsed")
+                      # A new key whenever code changes the type: the browser keeps a
+                      # redrawn radio's old choice and sends it back on the next
+                      # click, which put a restored case straight back on the
+                      # previous type.
+                      key=f"kind_radio_{st.session_state.get('kgen', 0)}",
+                      label_visibility="collapsed")
     if choice != KIND:
         st.session_state.kind = choice
         st.rerun()
@@ -1145,7 +1164,10 @@ def ask_signatory(wk: str):
     if v is not None and not isinstance(v, bool):
         CASE["authority_confirmed"] = _truthy(v)       # "Yes", "true" → a real yes/no
     ok = _truthy(v)
-    got = st.checkbox(f"Yes — {name.strip() or 'the signatory'} is currently authorised to sign "
+    # the name as it will print: "Sameer Khan", not "Sameer Khan, Senior Manager –
+    # Legal. Authority confirmed. is currently authorised…"
+    shown = DRAFT.sig_name({**CASE, "signatory_name": name}) or name.strip()
+    got = st.checkbox(f"Yes — {shown or 'the signatory'} is currently authorised to sign "
                       "this type of notice", value=ok, key=f"{wk}_auth")
     if got != ok:
         CASE["authority_confirmed"] = got
@@ -1160,7 +1182,7 @@ def ask(row):
     if q.hint:
         st.markdown(f'<div class="q-hint">{_h.escape(q.hint)}</div>', unsafe_allow_html=True)
 
-    wk = f"w_{KIND}_{q.id}"
+    wk = wkey(KIND, q.id)
     f0 = q.fills[0]
 
     if q.id == "sig" and set(q.fills) >= {"signatory_name", "signatory_desig",
@@ -1292,7 +1314,7 @@ def narrative_box():
                     'together with the documents, and the questions above are filled from it.'
                     '</div>', unsafe_allow_html=True)
         was = str(CASE.get("_narrative") or "")
-        story = st.text_area("Instructions", value=was, key=f"w_{KIND}_narrative", height=120,
+        story = st.text_area("Instructions", value=was, key=wkey(KIND, "narrative"), height=120,
                              label_visibility="collapsed",
                              placeholder="e.g. The dealer has asked for 30 days to pay. Demand only "
                                          "the balance after the INR 50,000 received on "
@@ -1346,7 +1368,7 @@ def read_into_case(kind: str) -> dict:
         case["_from_docs"] = sorted(set(case.get("_from_docs") or []) | docs_gave)
         # The notes box is drawn below this point, so a note typed just before
         # the button was pressed is taken now, before the widgets are rebuilt.
-        nk = f"w_{kind}_notes"
+        nk = wkey(kind, "notes")
         if isinstance(ss.get(nk), str):
             case["_notes"] = ss[nk]
     ss.filled[kind] = dict(applied=applied, evidence=evidence, notes=list(found.notes or []),
@@ -1421,7 +1443,7 @@ def _switch_kind(src: str, dst: str):
     ss.drafted[dst] = False
     ss.report.pop(dst, None)
     ss.kind = dst
-    ss.pop("kind_radio", None)
+    ss["kgen"] = ss.get("kgen", 0) + 1
     ss["_reset_widgets"] = dst
     ss["_switched_from"] = src
 
@@ -1765,7 +1787,7 @@ with right:
             st.info(SK.review_banner(), icon="⚖️")
 
         st.divider()
-        nk = f"w_{KIND}_notes"
+        nk = wkey(KIND, "notes")
         note = st.text_area("Your own notes on this matter", value=CASE.get("_notes", "") or "",
                             key=nk, height=120,
                             placeholder="Anything you want to remember about this matter. "

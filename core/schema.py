@@ -76,6 +76,7 @@ LABELS = {
     "attn_name": "Kind attention", "attn_desig": "Designation (kind attention)",
     "email": "Email address", "notice_ref": "Their notice reference",
     "dealer_code": "Dealer / account code", "warranty_note": "Warranty scope note",
+    "noticee_cin": "CIN / LLPIN", "demand_days": "Days to pay",
     "goodwill": "Without-prejudice offer",
     "deposit_held": "Security deposit held", "effect_on_receipt": "Takes effect on receipt",
     "fm_continue": "If the event continues", "obligation": "The obligation", "breach_facts": "Particulars of the breach",
@@ -147,6 +148,10 @@ FIELD_HELP = {
                   "delivered, pending and the due date",
     "email": "the recipient's email address, if the notice is also being sent by email",
     "dealer_code": "the dealer or account code identifying this dealership, e.g. CEAT/S/HYD/0342",
+    "demand_days": "recovery notice: the number of days the agreement allows the dealer to pay after a "
+                   "demand, as a bare number (e.g. 15) — only if the agreement or the user gives one",
+    "noticee_cin": "the noticee's own CIN (a company) or LLPIN (an LLP), exactly as in the agreement or "
+                   "approval — never CEAT's own CIN L25100MH1958PLC011041",
     "warranty_note": "consumer reply: what the warranty does and does not cover, if legal wants it "
                      "spelt out beyond the standard block",
     "goodwill": "consumer reply: an offer made without admission of liability, e.g. to inspect the "
@@ -207,7 +212,7 @@ FIELD_HELP = {
 TABLE_COLS = {
     "invoices": [("no", "Invoice no."), ("date", "Date"), ("amt", "Amount (INR)")],
     "cheques":  [("no", "Cheque no."), ("date", "Cheque date"), ("amt", "Amount (INR)"),
-                 ("bank", "Drawn on (bank & branch)"),
+                 ("bank", "Drawn on (bank & branch)"), ("pres", "Presented on"),
                  ("dis", "Returned unpaid on"), ("reason", "Return reason"),
                  ("memo", "Bank memo dated")],
     "soa":      [("ref", "Invoice / reference"), ("date", "Document date"), ("amt", "Outstanding (INR)")],
@@ -221,7 +226,7 @@ TABLE_COLS = {
     "paras":    [("n", "Para"), ("stance", "Stance"), ("text", "Response")],
     "demands":  [("d", "Demand"), ("resp", "Response"), ("note", "Note")],
 }
-DATE_COLS = {"date", "dis", "memo"}
+DATE_COLS = {"date", "pres", "dis", "memo"}
 NUM_COLS = {"amt", "old", "nw"}
 
 # Facts that may be carried per cheque instead of once for the whole notice.
@@ -278,7 +283,8 @@ _PARTY = [
                ("Company + directors", "Company + directors", "Joint & several liability"),
                ("Partnership + partners", "Partnership firm + partners", "Joint & several liability")]),
     Q("addr", "Who is it addressed to — full name(s) and address?",
-      ["noticee_name", "noticee_address", "attn_name", "attn_desig", "email", "dealer_code"],
+      ["noticee_name", "noticee_address", "attn_name", "attn_desig", "email", "dealer_code",
+       "noticee_cin"],
       attach=True,
       hint="For a sole proprietorship, give the proprietor's own name as well as the firm — a "
            "proprietorship is not a separate legal person.",
@@ -366,6 +372,10 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. INR 8,42,150.00 as on 31.08.2026"),
         Q("int", "What interest rate should the notice demand?", ["interest"], kind="chips",
           options=[("8", "8% p.a. (standard)"), ("12", "12% p.a."), ("18", "18% p.a.")]),
+        Q("days", "How many days should they get to pay?", ["demand_days"], kind="chips",
+          options=[("10", "10 days (template)"), ("15", "15 days"), ("30", "30 days")],
+          hint="Use the agreement's period if it sets one — suing before it runs out breaks CEAT's own "
+               "contract. Left blank, the template's 10 days is used."),
         Q("int_from", "From when does interest run?", ["interest_from"], kind="chips",
           options=[("from the due date of each invoice", "Due date of each invoice"),
                    ("from the date of this notice", "Date of this notice"),
@@ -431,7 +441,7 @@ QUESTIONS: dict[str, list[Q]] = {
                    ("30 (THIRTY) days", "30 days")]),
         Q("conseq", "What happens if they don't?", ["consequences"],
           ph="e.g. terminate the Agreement and initiate proceedings for recovery of dues and losses"),
-        _DISCOUNT, _PRIOR, _PRIOR_DET] + _SEND,
+        _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "termination": _PARTY + [
         Q("agr", "Which agreement is being terminated, what does it govern, and under which clause?",
@@ -462,7 +472,7 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. security deposit of INR 1,00,000 held"),
         Q("wind", "What must they do on the way out — dues, stock, signage?", ["wind_down", "dues"],
           ph="e.g. clear dues of INR 3,20,000, return Company property and stock, cease use of CEAT marks"),
-        _DISCOUNT, _PRIOR, _PRIOR_DET] + _SEND,
+        _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "renewal": _PARTY + [
         Q("agr", "Which agreement, when does it expire, and which clause governs renewal?",
@@ -625,6 +635,14 @@ def effective(kind: str, case: dict) -> dict:
     read as “bank memo date missing” and block the draft.
     """
     if kind == "termination":
+        # For convenience with a notice period, the notice says termination takes
+        # effect when that period expires from receipt — no date to invent.
+        if (not str(case.get("effective_date") or "").strip()
+                and str(case.get("ground") or "").lower().startswith("convenience")
+                and str(case.get("notice_period") or "").strip()):
+            out = dict(case)
+            out["effective_date"] = "on expiry of the notice period"
+            return out
         # Termination on receipt needs no separate effective date: the notice
         # itself fixes the moment. Blocking on a date here forced people to
         # invent one, which then contradicted "with immediate effect".
@@ -650,6 +668,43 @@ def effective(kind: str, case: dict) -> dict:
         if not str(out.get(key, "")).strip():
             out[key] = uniq[0] if len(uniq) == 1 else "; ".join(uniq)
     return out
+
+
+def drop_late_cheques(case: dict) -> tuple[dict, list[str]]:
+    """Section 138: a cheque whose bank memo is more than 30 days before the
+    notice date can no longer be demanded under proviso (b). When another
+    cheque in the same notice is still in time, leave the late one out and
+    draft on the rest — holding up good cheques for one dead one helps nobody.
+    Only a memo date recorded on the cheque's own row counts: a return date
+    standing in for it would overstate the gap.
+
+    Returns the case with the late cheques removed (and the demand reduced by
+    their amounts) and a line for each cheque left out."""
+    from .words import fmt_date, parse_date
+    chq = rows(case, "cheques")
+    nd = parse_date(case.get("notice_date"))
+    if len(chq) < 2 or not nd:
+        return case, []
+    keep, gone = [], []
+    for c in chq:
+        m = parse_date(str(c.get("memo") or "").strip())
+        (gone if m and (nd - m).days > 30 else keep).append((c, m))
+    if not gone or not keep:
+        return case, []
+    out = dict(case)
+    out["cheques"] = [c for c, _ in keep]
+    cut = sum(to_float(c.get("amt")) or 0 for c, _ in gone)
+    amt = to_float(case.get("amount"))
+    if amt is not None and amt - cut > 0:
+        out["amount"] = f"{amt - cut:.2f}".rstrip("0").rstrip(".")
+    elif amt is None or amt - cut <= 0:
+        tot = sum(to_float(c.get("amt")) or 0 for c, _ in keep)
+        if tot:
+            out["amount"] = f"{tot:.2f}".rstrip("0").rstrip(".")
+    out["_late_cheques"] = [str(c.get("no") or "").strip() for c, _ in gone]
+    lines = [f"cheque {str(c.get('no') or '').strip() or '(no number)'} — bank memo dated {fmt_date(m)}, "
+             f"{(nd - m).days} days before the notice date" for c, m in gone]
+    return out, lines
 
 
 _NO_PART = re.compile(r"\b(?:no|none|nil|not|without any)\b[^.]{0,30}(?:part[- ]?pay|payment)", re.I)

@@ -86,8 +86,10 @@ def money_tidy(t: str) -> str:
 _MONEY_LEAD = (r"(?:from|to|of|at|for|towards|upto|up to|deposit|deposits|balance|dues|amount|"
                r"amounts|target|credit|pay|paid|payable|price|sum|value|fee|fees|penalty|charges?|"
                r"worth|exceeding|minimum|maximum|least|refund|reimburse|compensation|security deposit)")
-_UNIT_AFTER = (r"(?:units?|days?|kg|kgs|km|kms|tyres?|tubes?|flaps?|metres?|meters?|mm|%|per\s|pcs|"
-               r"nos\.?|months?|years?|hours?|weeks?|pieces?|sets?|litres?|liters?)")
+_UNIT_AFTER = (r"(?:units?|days?|kg|kgs|km|kms|kilomet(?:re|er)s?|tyres?|tubes?|flaps?|metres?|meters?|"
+               r"mm|%|per\s|pcs|nos\.?|months?|years?|hours?|weeks?|pieces?|sets?|litres?|liters?)")
+# "42,000 to 55,000 kilometres": the unit after a range belongs to both ends.
+_RANGE_UNIT = (r"(?:\s*(?:to|and|or|\u2013|-)\s*\d[\d,]*(?:\.\d+)?)?\s*" + _UNIT_AFTER)
 
 
 def money_full(t: str, words: bool = True) -> str:
@@ -110,7 +112,7 @@ def money_full(t: str, words: bool = True) -> str:
 
     out = re.sub(r"\b(" + _MONEY_LEAD + r")([:\u2014-]?)\s+(INR\s*|Rs\.?\s*|\u20b9\s*)?"
                  r"(\d{4,}(?:\.\d{1,2})?|\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?)(?:/-)?"
-                 r"(?!\s*" + _UNIT_AFTER + r")(?!\d)(?![.,/]\d)(?!/)(?!\s*\(Rupees)",
+                 r"(?!" + _RANGE_UNIT + r")(?!\d)(?![.,/]\d)(?!/)(?!\s*\(Rupees)",
                  bare, t, flags=re.I)
     # already-prefixed amounts: grouping, "/-" and words if not already there
     def prefixed(m):
@@ -128,6 +130,90 @@ def house_dates(t: str) -> str:
     """"to be paid by 2026-12-31" -> "to be paid by 31.12.2026". A stored date
     that reaches free text must still print in the house format."""
     return _ISO_RX.sub(lambda m: f"{m.group(3)}.{m.group(2)}.{m.group(1)}", t)
+
+
+# Small slips the testers found across every type, put right on the way out.
+_MS = re.compile(r"(?<![\w/])m/s(?=\.?\s)")
+_INR_UNIT_RANGE = re.compile(r"(?i)(?:INR|Rs\.?|\u20b9)\s*(\d[\d,]*(?:\.\d+)?)(?:/-)?"
+                             r"(\s*(?:to|and|or|\u2013|-)\s*)(?:INR|Rs\.?|\u20b9)\s*(\d[\d,]*(?:\.\d+)?)(?:/-)?"
+                             r"(?=\s*(?:kilomet|kms?\b|units?\b|tyres?\b))")
+_INR_UNIT = re.compile(r"(?i)(?:INR|Rs\.?|\u20b9)\s*(\d[\d,]*(?:\.\d+)?)(?:/-)?(?=\s*(?:kilomet|kms?\b|units?\b|tyres?\b))")
+_RAW_MONEY = re.compile(r"(?i)\b(declared value|value|amount|sum|price|cost|loss(?:es)?|dues|balance|credit|"
+                        r"refund|compensation|worth|claim(?:ed)?|demand(?:ed)?|outstanding)(\s+(?:of\s+)?)"
+                        r"(\d{5,}(?:\.\d{1,2})?)(?!\d|,\d|/|\.\d)(?!" + _RANGE_UNIT + r")")
+_BARE_FIG = re.compile(r"(?<![\w/.,\-–])(\d{4,9})(?!\d|,\d|/|\.\d)")
+_MONEY_CUE = re.compile(r"(?i)\b(?:total|value|amount|sum|price|cost|charges?|fees?|service|tax|taxes|gst|cgst|"
+                        r"sgst|igst|tds|paid|credited|refund(?:ed)?|compensation|loss|dues|balance|outstanding|"
+                        r"invoice\s+value|worth|consideration)\b")
+_NOT_MONEY_AFTER = re.compile(r"(?i)^\s*(?:kilomet|kms?\b|km\b|tyres?\b|units?\b|nos\b|pcs\b|days?\b|hrs?\b|hours?\b|"
+                              r"months?\b|years?\b|kg\b|litres?\b|%|per\s+cent)")
+_KEEP_BEFORE = re.compile(r"(?i)(?:\bno\.?|\bnumber|#|\bplot|\bpin(?:\s*code)?|\bcode|\bref\.?|\bdated|\bpolicy)\s*[:\-]?\s*$")
+
+
+def _figures_near_money(t: str) -> str:
+    """In a paragraph that already states money as "INR 5,94,000/-", a figure
+    beside a money word ("Invoice total is 660000", "CGST plus SGST 56400") is
+    money too and is written the same way. Years, pin codes, references and
+    counts are left alone."""
+    if "INR" not in t:
+        return t
+
+    def one(m):
+        v, s, e = m.group(1), m.start(), m.end()
+        if 1900 <= int(v) <= 2100 and len(v) == 4:
+            return v
+        if _NOT_MONEY_AFTER.match(t[e:e + 20]) or _KEEP_BEFORE.search(t[max(0, s - 20):s]):
+            return v
+        prev = re.search(r"(\S+)\s*$", t[:s])
+        pw = prev.group(1) if prev else ""
+        if re.match(r"^[A-Z][a-z]", pw) and not _MONEY_CUE.fullmatch(pw.strip(",")):
+            return v                                  # "Pune 411030": a place and its pin
+        if not _MONEY_CUE.search(t[max(0, s - 45):s]):
+            return v
+        f = to_float(v)
+        return f"INR {fmt_amount(f)}/-" if f else v
+    return _BARE_FIG.sub(one, t)
+
+
+_INTERNAL_SOURCE = re.compile(
+    r"(?i)\b(?:the|an|our|as per the|per the)\s+internal\s+(?:e-?mail|mail|note|memo|report)\s+"
+    r"(?:dated\s+[\d./-]+\s+)?(also\s+)?(?:records?|recorded|states?|stated|shows?|showed|notes?|noted|"
+    r"confirms?|confirmed)\s+that\s+")
+_DOUBLED = re.compile(r"\b((?:[A-Z][\w.]*\s+){0,3}(?:Advocates?|Solicitors?|Director|Proprietor|Partner|"
+                      r"Manager|Counsel|Officer|Head|Signatory))(?:,\s*\1\b)+")
+
+
+def slips(t: str, table: bool = False) -> str:
+    """The last pass over every paragraph and table cell of a notice.
+
+    "2026-11-21" in a table, "m/s" in lower case, "INR 42,000/- to INR
+    55,000/- kilometres", "declared value 4120000", "A. K. Pathak, Advocate,
+    Advocate". Table cells keep their bare figures: the column says INR."""
+    t = house_dates(str(t or ""))
+    t = _MS.sub("M/s", t)
+    if table:
+        return t
+    # "rubber/raw-material": shorthand from a note. Only a hyphenated compound
+    # after the slash — "amount/relief" and "was/were" are the approved
+    # templates' own wording and stay.
+    t = re.sub(r"\b([a-z]{4,})/([a-z]{3,}-[a-z]+)\b",
+               lambda m: m.group(1) + " and " + m.group(2).replace("-", " "), t)
+    t = _INR_UNIT_RANGE.sub(r"\1\2\3", t)
+    t = _INR_UNIT.sub(r"\1", t)
+
+    def raw(m):
+        v = to_float(m.group(3))
+        if v is None or v < 10000:
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}INR {fmt_amount(v)}" + ("/-" if float(v).is_integer() else "")
+    t = _RAW_MONEY.sub(raw, t)
+    t = _figures_near_money(t)
+    t = _DOUBLED.sub(r"\1", t)
+    # "The internal email dated 14.12.2026 also records that …": the other side
+    # is told the fact, not where in CEAT's own mail it was found.
+    t = _INTERNAL_SOURCE.sub(lambda m: ("It has also come to the Company's notice that "
+                                        if m.group(1) else "It has come to the Company's notice that "), t)
+    return t
 
 
 def contract_text(t: str) -> str:
@@ -309,9 +395,32 @@ def _mentions_only_particulars(raw, case) -> bool:
     if re.search(r"dealer|appoint|agreement|since|distribut|relationship|dealership|"
                  r"purchase order|\bP\.?O\.?\b|franchis|customer", t, re.I):
         return False
-    refs = [str(r.get("no", "")).strip() for r in (case.get("invoices") or []) + (case.get("cheques") or [])
-            if isinstance(r, dict) and str(r.get("no", "")).strip()]
+    refs = [str(r.get("no") or "").strip() for r in (case.get("invoices") or []) + (case.get("cheques") or [])
+            if isinstance(r, dict) and str(r.get("no") or "").strip()]
     return bool(refs) and any(r in t for r in refs)
+
+
+_FINITE = re.compile(r"(?i)\b(?:is|are|was|were|has|have|had|been|deal[st]?|dealt|dealing|appointed|"
+                     r"operat\w*|carr(?:y|ies|ied)|purchas\w*|bought|suppl(?:y|ies|ied)|entered|placed|"
+                     r"issued|runs?|ran|acts?|acted|works?|worked|engaged|holds?|held|took|takes?|"
+                     r"maintain\w*|agreed|became|continues?|continued)\b")
+_CODE = re.compile(r"(?i)\bdealer\s+code\s*(?:no\.?)?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{3,})")
+
+
+def _background_sentence(t: str, case, multi: bool) -> tuple[str, str]:
+    """"That m/s Brahmaputra Auto LLP, Guwahati, Dealer Code CEAT/E/GHY/0318." is
+    a label, not a sentence. Say what it records, or leave it out."""
+    body = re.sub(r"(?i)^that\s+", "", t.strip())
+    if _FINITE.search(body):
+        return t, ""
+    m = _CODE.search(body)
+    if m:
+        who = "Noticee No. 1 is" if multi else "you are"
+        place = re.search(r",\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s*,\s*dealer\s+code", body, re.I)
+        at = f" at {place.group(1)}" if place else ""
+        return (f"That {who} a dealer of the Company{at}, under Dealer Code {m.group(1)}.", "")
+    return "", ("The dealing answer was a label rather than a sentence (“" + body[:60] + "”), so it was "
+                "left out. Describe how the relationship arose to include it.")
 
 
 def fit_background(raw, case, multi: bool) -> tuple[str, str]:
@@ -321,7 +430,7 @@ def fit_background(raw, case, multi: bool) -> tuple[str, str]:
         if f.get("mode") == "omit" or not f["text"].strip():
             return "", ("The dealing answer only repeated invoice/cheque particulars already stated "
                         "in the notice, so no separate background paragraph was added.")
-        return end_stop(f["text"].strip()), ""
+        return _background_sentence(end_stop(f["text"].strip()), case, multi)
     if not clean(raw):
         return "", ""
     if _mentions_only_particulars(raw, case):
@@ -329,7 +438,11 @@ def fit_background(raw, case, multi: bool) -> tuple[str, str]:
                     "particulars that paragraphs 5–6 already state, so it was left out rather than "
                     "printed twice. Describe the relationship (e.g. appointed dealer since 2021) to "
                     "include it.")
-    return fit_dealing(raw, case, "Noticee No. 1" if multi else "you")
+    txt, note = fit_dealing(raw, case, "Noticee No. 1" if multi else "you")
+    if txt:
+        txt2, note2 = _background_sentence(txt, case, multi)
+        return txt2, note2 or note
+    return txt, note
 
 
 def fit_obligation(raw, case, tpl: str | None) -> tuple[str, str]:
@@ -525,7 +638,7 @@ def fit_acts(raw, case, tpl: str | None) -> tuple[str, str]:
         return base.replace("{{OFFENDING_ACTS}}", "there is " + lower_first(t)), ""
     if mode in ("clause", "inline", "failure"):
         return base.replace("{{OFFENDING_ACTS}}", lower_first(t)), ""
-    lead = base.split("{{OFFENDING_ACTS}}", 1)[0].strip()
+    lead = re.sub(r"\s+that$", "", base.split("{{OFFENDING_ACTS}}", 1)[0].strip())
     return (lead + " the following: " if lead else "") + end_stop(cap_first(t)), ""
 
 
@@ -801,7 +914,7 @@ def ai_review(kind: str, text: str, case: dict, chat=None) -> list[tuple[str, st
                          "yourself before sending.")]
     out = []
     for it in (data.get("issues") or [])[:10]:
-        sev = {"high": "crit", "medium": "warn"}.get(str(it.get("severity", "")).lower(), "info")
+        sev = {"high": "crit", "medium": "warn"}.get(str(it.get("severity") or "").lower(), "info")
         where = str(it.get("where") or "").strip()
         prob = str(it.get("problem") or "").strip()
         if prob:
@@ -1052,6 +1165,17 @@ def fit_event(raw, case, date_txt: str, clause_txt: str) -> str:
         return ""
     parts = re.split(r"(?<=[.])\s+(?=[A-Z])", t)
     head, rest = strip_end(parts[0]), " ".join(parts[1:]).strip()
+    evs = [strip_end(x).strip() for x in re.split(r"\s*;\s*(?:and\s+)?", head) if x.strip()]
+    if len(evs) > 1 and all(shape(e) not in ("clause", "conditional") for e in evs):
+        # "inundation following Cyclone Mithra; District Collector order … has
+        # occurred": two events, one verb in the singular.
+        # "District Collector, Thane order directing…" is an order of the Collector
+        evs = [re.sub(r"(?i)^(?:the\s+)?((?:district\s+)?(?:collector|magistrate|commissioner)(?:,\s*[A-Z][a-z]+)?)"
+                      r"\s+order\b", lambda m: "an order of the " + m.group(1), e) for e in evs]
+        listed = ", ".join(lower_first(e) for e in evs[:-1]) + ", and " + lower_first(evs[-1])
+        lead = (f"On {date_txt}, the following events occurred: {listed}. Each is an event beyond the "
+                f"Company's reasonable control within the meaning of Clause {clause_txt}.")
+        return (lead + (" " + end_stop(cap_first(rest)) if rest else "")).strip()
     lead = (f"On {date_txt}, {lower_first(head)} has occurred, being an event beyond the "
             f"Company's reasonable control within the meaning of Clause {clause_txt}.")
     if shape(head) in ("clause", "conditional") or first_word(head) in ("there", "it"):
@@ -1103,6 +1227,11 @@ def fit_relief(raw, case, clause_txt: str) -> tuple[str, list[str]]:
     items = as_items(t)
     if all(shape(i) in ("verb", "inline") for i in items) and len(items) <= 2:
         return strip_end(lead) + ", and to " + ", and to ".join(lower_first(i) for i in items) + ".", []
+    # "calls upon you … to confirm the following: suspension of obligations…" asked
+    # the buyer to agree to a legal consequence. The Company states it.
+    if all(shape(i) not in ("verb",) for i in items):
+        return (strip_end(lead) + ". In consequence, the Company records the following:",
+                punctuate([lower_first(i) for i in items]))
     return (strip_end(lead) + ", and to confirm the following:",
             punctuate([lower_first(i) for i in items]))
 
@@ -1426,8 +1555,16 @@ def split_paragraph(text: str, max_words: int = 110) -> list[str]:
     return out or [t]
 
 
-_THIRD = re.compile(r"\bthe\s+(Dealer|Distributor|Noticee|Dealership concern)\b(?!\s+Code)", re.I)
-_THIRD_POSS = re.compile(r"\bthe\s+(Dealer|Distributor|Noticee)['\u2019]s\b", re.I)
+# "the dealer board", "the Dealer Agreement": there "dealer" names a thing, not
+# the noticee, and "hand over you board" is what a swap would leave.
+_AS_MODIFIER = (r"board|boards|code|agreement|network|signage|sign|signboard|premises|portal|account|"
+                r"ledger|outlet|showroom|margin|incentive|scheme|name|display|certificate|appointment|"
+                r"territory|business|deposit|meet|conference|counter|stock|price|discount|channel|points?|"
+                r"dashboard|app|id|login|master|card|kit|branding|materials?|invoices?|ship|price list")
+_THIRD = re.compile(r"(?i:\bthe\s+(dealer|distributor|noticee|dealership concern|transporter|"
+                    r"c\s*&\s*f agent|carrying and forwarding agent|agent))\b"
+                    r"(?!\s+(?:[A-Z][a-z]|(?i:" + _AS_MODIFIER + r")\b))")
+_THIRD_POSS = re.compile(r"\bthe\s+(Dealer|Distributor|Noticee|Transporter|Agent)['\u2019]s\b", re.I)
 
 
 def house_you(t: str) -> tuple[str, bool]:
@@ -1444,6 +1581,9 @@ def house_you(t: str) -> tuple[str, bool]:
                  (r"\byou wasn't\b", "you weren't"), (r"\bYou was\b", "You were"),
                  (r"\bYou has\b", "You have"), (r"\bYou is\b", "You are")):
         out = re.sub(a, b, out)
+    out = re.sub(r"(^|[.!?]\s+)you\b", lambda m: m.group(1) + "You", out)
+    out = re.sub(r"\b(you\b[^.;]{0,160}?)\bat its own (cost|costs|expense|risk)\b", r"\1at your own \2", out,
+                 flags=re.I)
     return out, True
 
 

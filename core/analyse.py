@@ -738,6 +738,15 @@ def deterministic(kind: str, case: dict, docs: list[Doc]) -> Found:
                     out.values.setdefault("agreement_name", " ".join(
                         w if i and w in small else w[:1].upper() + w[1:] for i, w in enumerate(words)))
                     out.evidence.setdefault("agreement_name", f"{d.name}: its title")
+            # The other side's CIN or LLPIN. CEAT's own CIN is on every letterhead
+            # and agreement it signs, so it is never the noticee's.
+            for m in re.finditer(r"\b(?:LLPIN|LLP\s+Identification\s+No\.?)\s*[:\-]?\s*([A-Z]{3}-\d{4})\b"
+                                 r"|\b([LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6})\b", t):
+                got = m.group(1) or m.group(2)
+                if got and got != "L25100MH1958PLC011041":
+                    out.values.setdefault("noticee_cin", got)
+                    out.evidence.setdefault("noticee_cin", d.name)
+                    break
             code = re.search(r"\bDealer\s+Code\s*(?:No\.?)?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{3,}[A-Z0-9])", t)
             if code:
                 out.values.setdefault("dealer_code", code.group(1))
@@ -953,7 +962,7 @@ def _fix_noticees(case: dict, found: Found) -> Found:
     name = str(v.get("noticee_name") or "")
     if v.get("directors") and (";" in name or "\n" in name):
         first = re.split(r"[;\n]", name)[0].strip(" ,")
-        taken = {str(d.get("name", "")).lower() for d in v["directors"]}
+        taken = {str(d.get("name") or "").lower() for d in v["directors"]}
         if first and first.lower() not in taken:
             v["noticee_name"] = first
 
@@ -988,8 +997,8 @@ def _fix_noticees(case: dict, found: Found) -> Found:
     if v.get("noticee_address"):
         v["noticee_address"] = _clean_addr(cut.sub("", str(v["noticee_address"])))
     for d in v.get("directors") or []:
-        d["name"] = lbl.sub("", str(d.get("name", ""))).strip(" ,;")
-        addr = _clean_addr(cut.sub("", str(d.get("address", ""))))
+        d["name"] = lbl.sub("", str(d.get("name") or "")).strip(" ,;")
+        addr = _clean_addr(cut.sub("", str(d.get("address") or "")))
         if not addr or re.search(r"same address", addr, re.I):
             addr = str(v.get("noticee_address") or "")
         d["address"] = addr

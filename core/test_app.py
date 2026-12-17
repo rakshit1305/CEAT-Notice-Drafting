@@ -55,7 +55,7 @@ def open_console(monkeypatch):
 def start(kind: str = "s138") -> AppTest:
     at = AppTest.from_file(APP, default_timeout=60).run()
     if kind != "s138":
-        at.radio(key="kind_radio").set_value(kind).run()
+        kr(at).set_value(kind).run()
     assert not at.exception, [e.value for e in at.exception]
     return at
 
@@ -118,12 +118,24 @@ def test_text_in_a_date_field_does_not_crash():
     assert at.session_state["case"]["termination"]["effective_date"] == "on receipt of this notice"
 
 
+def kr(at):
+    """The notice type list. Its key changes whenever code changes the type."""
+    return next(r for r in at.radio if str(r.key or "").startswith("kind_radio"))
+
+
+def wk(at: AppTest, kind: str, name: str) -> str:
+    """A question widget's key as the app builds it — renewed each time the
+    case is replaced, so the browser cannot hand back the old box's text."""
+    g = at.session_state["wgen"].get(kind, 0)
+    return f"w_{kind}_{name}" + (f"_g{g}" if g else "")
+
+
 def test_a_dmy_date_is_shown_and_not_rewritten():
     at = start("termination")
     at.session_state["case"]["termination"]["effective_date"] = "11.12.2026"
     at.session_state["_reset_widgets"] = "termination"
     at.run()
-    eff = next(d for d in at.date_input if d.key == "w_termination_eff")
+    eff = next(d for d in at.date_input if d.key == wk(at, "termination", "eff"))
     assert str(eff.value) == "2026-12-11"
     assert at.session_state["case"]["termination"]["effective_date"] == "11.12.2026"
 
@@ -266,7 +278,7 @@ def test_generic_banner_switches_and_carries_the_matter():
     button(at, "switch_termination").click().run()
     assert not errors(at)
     assert at.session_state["kind"] == "termination"
-    assert at.radio(key="kind_radio").value == "termination"
+    assert kr(at).value == "termination"
     t = at.session_state["case"]["termination"]
     assert t["noticee_name"] == "M/s Shree Balaji Tyres"
     assert t["noticee_address"] == "Shop 4, Station Road, Nashik"
@@ -291,11 +303,11 @@ def test_generic_banner_can_be_dismissed():
 def test_restoring_from_history_moves_to_that_type():
     at = load(start(), "s138", F.S138_FIXED)
     button(at, "go_s138").click().run()
-    at.radio(key="kind_radio").set_value("recovery").run()
+    kr(at).set_value("recovery").run()
     button(at, "rest_0").click().run()
     assert not errors(at)
     assert at.session_state["kind"] == "s138"
-    assert at.radio(key="kind_radio").value == "s138"
+    assert kr(at).value == "s138"
 
 
 # --------------------------------------------------------- save and resume --
@@ -322,6 +334,28 @@ class _FakeStore:
         return mid
 
 
+def test_clearing_draws_new_boxes_so_old_text_cannot_come_back():
+    # Hosted: after "Clear this case" the browser still showed the old
+    # instructions and answers, and the next click put them back into the
+    # empty case — a tester's recovery notice took another dealer's facts and
+    # signatory that way. The cleared case must get boxes under new keys.
+    at = start("recovery")
+    old_instr, old_addr = wk(at, "recovery", "narrative"), wk(at, "recovery", "addr")
+    at.text_area(key=old_instr).input("Signatory: Ramesh Iyer, General Manager – Legal").run()
+    at.text_area(key=old_addr).input("M/s Highway Auto Spares, Chandigarh").run()
+    assert at.session_state["case"]["recovery"]["_narrative"]
+    at.button(key="clear").click().run()
+    assert not errors(at)
+    new_instr = wk(at, "recovery", "narrative")
+    assert new_instr != old_instr
+    keys = {t.key for t in at.text_area}
+    assert old_instr not in keys and old_addr not in keys
+    assert at.text_area(key=new_instr).value == ""
+    assert not at.session_state["case"]["recovery"].get("_narrative")
+    # the other types keep their boxes
+    assert wk(at, "termination", "narrative") == "w_termination_narrative"
+
+
 def test_a_matter_in_progress_comes_back_after_signing_in_again(monkeypatch):
     fake = _FakeStore()
     user = dict(id=7, email="a@ceat.test", role="user", must_change_password=False)
@@ -341,7 +375,7 @@ def test_a_matter_in_progress_comes_back_after_signing_in_again(monkeypatch):
     at = AppTest.from_file(APP, default_timeout=60)
     at.session_state["_token"] = "t"
     at.run()
-    at.radio(key="kind_radio").set_value("termination").run()
+    kr(at).set_value("termination").run()
     at.radio(key="w_termination_ground").set_value("Breach").run()
     at.text_area(key="w_termination_extra").input("Dealer asked for time.").run()
     assert not errors(at)
@@ -352,7 +386,7 @@ def test_a_matter_in_progress_comes_back_after_signing_in_again(monkeypatch):
     back.session_state["_token"] = "t"
     back.run()
     assert back.session_state["kind"] == "termination"
-    assert back.radio(key="kind_radio").value == "termination"
+    assert kr(back).value == "termination"
     case = back.session_state["case"]["termination"]
     assert case["ground"] == "Breach"
     assert case["extra_notes"] == "Dealer asked for time."

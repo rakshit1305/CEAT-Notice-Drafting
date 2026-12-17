@@ -245,7 +245,7 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
         # A company or partnership is itself the noticee (Noticee No. 1); its
         # directors/partners are read separately. Only a proprietorship splits
         # into the person (noticee) and the concern.
-        multi_ = str(case.get("noticee_type", "")).startswith(("Company", "Partnership")) or \
+        multi_ = str(case.get("noticee_type") or "").startswith(("Company", "Partnership")) or \
             bool(re.search(r"\bpartnership\b|\bpvt\b|private limited|\blimited\b|\bltd\b|\bllp\b", low))
         if multi_ and firm:
             name, firm = firm, ""
@@ -488,7 +488,7 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
 
     elif qid == "sched":
         rows_ = _rows_from_lines(t, ["ref", "date", "amt", "finding"])
-        keep = [r for r in rows_ if str(r.get("ref", "")).strip()]
+        keep = [r for r in rows_ if str(r.get("ref") or "").strip()]
         if keep:
             v["schedule"] = keep
 
@@ -496,7 +496,7 @@ def _parse(kind: str, qid: str, raw: str, case: dict) -> dict:
         rows_ = _rows_from_lines(t, ["period", "sched", "done", "pend", "due"])
         out_rows = []
         for r in rows_:
-            if not str(r.get("period", "")).strip():
+            if not str(r.get("period") or "").strip():
                 continue
             if not r.get("pend") and r.get("sched"):
                 sc, dn = to_float(r["sched"]) or 0, to_float(r.get("done")) or 0
@@ -571,7 +571,7 @@ def _cheques(t: str) -> list[dict]:
             or re.search(r"^[\s:,.#-]*([0-9]{4,12})\b", ch)
         if not no:
             continue
-        row = {c: "" for c, _ in (("no", 0), ("date", 0), ("amt", 0), ("bank", 0),
+        row = {c: "" for c, _ in (("no", 0), ("date", 0), ("amt", 0), ("bank", 0), ("pres", 0),
                                   ("dis", 0), ("reason", 0), ("memo", 0))}
         row["no"] = no.group(1)
         m = re.search(r"dated\s+(" + DATE_RX + r")", ch, re.I)
@@ -595,6 +595,9 @@ def _cheques(t: str) -> list[dict]:
         row["reason"] = r_.strip(" ,;'\"")
         m = re.search(r"memo\s+(?:dated\s+)?(" + DATE_RX + r")", ch, re.I)
         row["memo"] = _d(m.group(1)) if m else ""
+        m = re.search(r"presented\s+(?:for\s+(?:clearance|payment|collection)\s+)?(?:on\s+)?(" + DATE_RX + r")",
+                      ch, re.I)
+        row["pres"] = _d(m.group(1)) if m else ""
         if row["no"] and (row["amt"] or row["date"]):
             out.append(row)
     return out
@@ -744,7 +747,7 @@ def narrative(kind: str, text: str) -> tuple[dict, dict, list]:
         put("firm_name", firm)
     addr = _after(t, r"\baddress(?:ed at)?\b", r"[.;\n]")
     put("noticee_address", addr)
-    if str(v.get("noticee_type", "")).startswith("Company"):
+    if str(v.get("noticee_type") or "").startswith("Company"):
         dirs = _directors(t, v.get("noticee_address", ""))
         if dirs:
             put("directors", dirs, f"{len(dirs)} director(s) named in the account you gave")
