@@ -49,33 +49,28 @@ st.set_page_config(page_title="CEAT Notice Drafting Console",
                    initial_sidebar_state="expanded")
 
 # ---------------------------------------------------------------- style ----
-# Glass over a deep gradient ground. One exception, deliberate: the notice
-# itself is opaque paper. A legal document rendered on frosted glass is a
-# document nobody can read.
+# Light only: white cards on a warm off-white ground, navy for the actions
+# that matter, brass for what CEAT's templates fix, green for what was read.
+# The notice itself is paper, set apart from the cards by its edge.
 CSS = """
 <style>
 :root{
-  --ink:#E9EDF8; --dim:#A7B2CC; --faint:#7E89A6;
-  --glass:rgba(255,255,255,.055);
-  --glass-2:rgba(255,255,255,.085);
-  --edge:rgba(255,255,255,.13);
-  --edge-2:rgba(255,255,255,.22);
-  --brass:#D8B14A; --brass-2:#F0D98A;
-  --crit:#FF9587; --warn:#F6CE74; --ok:#7FE3B6; --info:#8FB8FF;
-  --paper:#FAF7EF; --paper-ink:#22252B;
+  --ink:#1B2333; --dim:#4A5468; --faint:#687185;
+  --card:#FFFFFF; --card-2:#FAFAF7; --ground:#F4F3EF;
+  --edge:#E2E0D8; --edge-2:#CFCDC4;
+  --navy:#1F3561; --navy-2:#2B4679; --navy-soft:#E9EEF7; --navy-line:#C9D4E8;
+  --brass:#83631A; --brass-mark:#C9A24A; --brass-soft:#F7EFDB; --brass-line:#E6D3A2;
+  --crit:#A3242C; --crit-soft:#FCEFEF; --crit-line:#F0CDD0;
+  --warn:#875606; --warn-soft:#FDF4E2; --warn-line:#F0D9A8;
+  --ok:#1D6A46;   --ok-soft:#E6F2EB;   --ok-line:#C3E0CF;
+  --info:#1F3561; --info-soft:#E9EEF7; --info-line:#C9D4E8;
+  --paper:#FFFFFF; --paper-ink:#22252B;
   --serif:Georgia,'Iowan Old Style','Palatino Linotype','Times New Roman',serif;
   --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
 }
 
 /* ---- the ground ------------------------------------------------------- */
-.stApp{
-  background:
-    radial-gradient(1200px 780px at 10% -10%, rgba(86,120,255,.26), transparent 58%),
-    radial-gradient(1000px 640px at 92% 0%,  rgba(216,177,74,.17), transparent 56%),
-    radial-gradient(900px 900px at 62% 116%, rgba(129,71,214,.24), transparent 60%),
-    linear-gradient(165deg,#060A14 0%,#0B1224 46%,#080D1C 100%);
-  background-attachment:fixed;
-}
+.stApp{background:var(--ground);}
 .stApp, .stApp p, .stApp li, .stApp label{font-family:var(--sans);}
 h1,h2,h3,h4{font-family:var(--serif) !important;
   letter-spacing:-.005em; color:var(--ink) !important;}
@@ -90,23 +85,16 @@ hr{border-color:var(--edge) !important;}
 header[data-testid="stHeader"]{background:transparent !important;}
 div[data-testid="stToolbar"]{right:.6rem;}
 
-/* ---- glass cards ------------------------------------------------------ */
+/* ---- cards ------------------------------------------------------------ */
 /* Containers created with key="glass…" — Streamlit renders that key as an
-   st-key-* class, which is the only stable hook it gives for one container. */
+   st-key-* class, which is the only stable hook it gives for one container.
+   The key keeps its old name so saved layouts and tests still find it. */
 div[class*="st-key-glass"], div[data-testid="stVerticalBlockBorderWrapper"]{
-  background:var(--glass);
-  backdrop-filter:blur(22px) saturate(160%);
-  -webkit-backdrop-filter:blur(22px) saturate(160%);
+  background:var(--card);
   border:1px solid var(--edge) !important;
-  border-radius:16px !important;
-  box-shadow:0 12px 38px rgba(2,6,16,.46), inset 0 1px 0 rgba(255,255,255,.10);
+  border-radius:14px !important;
+  box-shadow:0 1px 2px rgba(27,35,51,.04), 0 10px 28px -20px rgba(27,35,51,.22);
   padding:16px 18px;
-}
-@supports not ((backdrop-filter:blur(2px)) or (-webkit-backdrop-filter:blur(2px))){
-  div[class*="st-key-glass"], div[data-testid="stVerticalBlockBorderWrapper"]{
-    background:rgba(19,27,48,.92);
-  }
-  section[data-testid="stSidebar"]{background:#0C1428 !important;}
 }
 
 /* ---- the output column follows you down the questions ----------------- */
@@ -125,9 +113,7 @@ div[data-testid="stColumn"]:last-of-type > div[data-testid="stVerticalBlock"]{
 
 /* ---- sidebar ---------------------------------------------------------- */
 section[data-testid="stSidebar"]{
-  background:rgba(8,13,26,.62);
-  backdrop-filter:blur(26px) saturate(170%);
-  -webkit-backdrop-filter:blur(26px) saturate(170%);
+  background:var(--card-2) !important;
   border-right:1px solid var(--edge);
 }
 section[data-testid="stSidebar"] *{color:var(--ink);}
@@ -140,22 +126,20 @@ section[data-testid="stSidebar"] .stRadio label{font-size:.86rem;}
 .hero .sub{color:var(--dim); font-size:.88rem; max-width:60ch; line-height:1.6;}
 .tier{display:inline-block; padding:4px 12px; border-radius:999px; font-size:.7rem;
   font-weight:600; letter-spacing:.06em; text-transform:uppercase; margin-bottom:.5rem;
-  border:1px solid var(--edge-2);}
-.tier.ok{background:rgba(127,227,182,.13); color:var(--ok);}
-.tier.ns{background:rgba(246,206,116,.13); color:var(--warn);}
+  border:1px solid var(--edge);}
+.tier.ok{background:var(--ok-soft); color:var(--ok); border-color:var(--ok-line);}
+.tier.ns{background:var(--warn-soft); color:var(--warn); border-color:var(--warn-line);}
 
 /* ---- readiness meter -------------------------------------------------- */
-.meter{min-width:290px; background:var(--glass-2); border:1px solid var(--edge);
+.meter{min-width:290px; background:var(--card); border:1px solid var(--edge);
   border-radius:14px; padding:14px 16px;
-  backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);}
+  box-shadow:0 1px 2px rgba(27,35,51,.04);}
 .meter .top{display:flex; justify-content:space-between; align-items:baseline;
   font-size:.74rem; color:var(--dim); letter-spacing:.04em; text-transform:uppercase;}
 .meter .big{font-family:var(--serif); font-size:1.5rem; color:var(--ink);}
-.bar{height:7px; border-radius:99px; background:rgba(255,255,255,.09);
+.bar{height:7px; border-radius:99px; background:#ECEBE5;
   overflow:hidden; margin:9px 0 8px;}
-.bar > i{display:block; height:100%; border-radius:99px;
-  background:linear-gradient(90deg,var(--brass),var(--brass-2));
-  box-shadow:0 0 16px rgba(216,177,74,.5);}
+.bar > i{display:block; height:100%; border-radius:99px; background:var(--navy);}
 .meter .legend{font-size:.74rem; color:var(--faint); line-height:1.6;}
 
 /* ---- question cards --------------------------------------------------- */
@@ -164,28 +148,28 @@ section[data-testid="stSidebar"] .stRadio label{font-size:.86rem;}
 .q-hint{font-size:.78rem; color:var(--faint); margin-bottom:.5rem; line-height:1.55;}
 .dot{display:inline-block; width:7px; height:7px; border-radius:99px; margin-right:7px;
   vertical-align:middle;}
-.dot.done{background:var(--ok); box-shadow:0 0 9px rgba(127,227,182,.65);}
-.dot.part{background:var(--warn); box-shadow:0 0 9px rgba(246,206,116,.6);}
-.dot.open{background:rgba(255,255,255,.22);}
+.dot.done{background:var(--ok);}
+.dot.part{background:#C98A0B;}
+.dot.open{background:#D9D7CF;}
 .ev{font-size:.74rem; color:var(--faint); font-family:ui-monospace,'SF Mono',monospace;
   line-height:1.6;}
 
 /* ---- pills ------------------------------------------------------------ */
 .pill{display:inline-block; padding:3px 11px; border-radius:999px; font-size:.71rem;
   font-weight:600; margin:0 6px 6px 0; border:1px solid transparent; letter-spacing:.02em;}
-.pill.crit{background:rgba(255,149,135,.14); color:var(--crit); border-color:rgba(255,149,135,.3);}
-.pill.warn{background:rgba(246,206,116,.13); color:var(--warn); border-color:rgba(246,206,116,.28);}
-.pill.ok  {background:rgba(127,227,182,.13); color:var(--ok);   border-color:rgba(127,227,182,.28);}
-.pill.info{background:rgba(143,184,255,.13); color:var(--info); border-color:rgba(143,184,255,.28);}
+.pill.crit{background:var(--crit-soft); color:var(--crit); border-color:var(--crit-line);}
+.pill.warn{background:var(--warn-soft); color:var(--warn); border-color:var(--warn-line);}
+.pill.ok  {background:var(--ok-soft);   color:var(--ok);   border-color:var(--ok-line);}
+.pill.info{background:var(--info-soft); color:var(--info); border-color:var(--info-line);}
 
-/* ---- the notice: paper, not glass ------------------------------------- */
+/* ---- the notice: paper ------------------------------------------------ */
 .sheet{background:var(--paper); color:var(--paper-ink);
-  border:1px solid #E0D9C6; border-left:3px solid var(--brass);
+  border:1px solid #E4E2DA; border-left:3px solid var(--brass-mark);
   padding:34px 40px; border-radius:6px;
   font-family:var(--serif); font-size:.94rem; line-height:1.74;
   white-space:pre-wrap;
-  box-shadow:0 20px 52px rgba(2,6,16,.55);}
-.lh{text-align:center; border-bottom:2px solid var(--brass);
+  box-shadow:0 1px 2px rgba(0,0,0,.04), 0 16px 36px -22px rgba(27,35,51,.35);}
+.lh{text-align:center; border-bottom:2px solid var(--brass-mark);
   padding-bottom:11px; margin-bottom:19px;}
 .lh b{font-size:1.24rem; letter-spacing:.02em;}
 .blank{background:#FBEFD8; color:#8A5A06; border-bottom:1px solid #C49A3C;
@@ -193,19 +177,18 @@ section[data-testid="stSidebar"] .stRadio label{font-size:.86rem;}
   font-family:ui-monospace,monospace; font-size:.85em;}
 
 /* ---- rule cards ------------------------------------------------------- */
-.rule{background:var(--glass); border:1px solid var(--edge); border-radius:13px;
-  padding:13px 16px 13px 52px; margin-bottom:9px; position:relative;
-  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);}
-.rule b{color:var(--brass-2); font-family:var(--serif); font-size:.98rem;}
+.rule{background:var(--card); border:1px solid var(--edge); border-radius:13px;
+  padding:13px 16px 13px 52px; margin-bottom:9px; position:relative;}
+.rule b{color:var(--brass); font-family:var(--serif); font-size:.98rem;}
 .rule p{margin:.25rem 0 0; font-size:.83rem; color:var(--dim); line-height:1.62;}
 .rule .n{position:absolute; left:15px; top:13px; width:25px; height:25px;
   border-radius:8px; display:flex; align-items:center; justify-content:center;
-  background:linear-gradient(135deg,rgba(216,177,74,.9),rgba(240,217,138,.75));
-  color:#201804; font-weight:700; font-size:.78rem;
+  background:var(--brass-soft); border:1px solid var(--brass-line);
+  color:var(--brass); font-weight:700; font-size:.78rem;
   font-family:var(--sans);}
 
 /* ---- history ---------------------------------------------------------- */
-.hist{background:var(--glass); border:1px solid var(--edge); border-radius:12px;
+.hist{background:var(--card-2); border:1px solid var(--edge); border-radius:12px;
   padding:11px 14px; margin-bottom:8px;}
 .hist .t{font-size:.72rem; color:var(--faint); font-family:ui-monospace,monospace;}
 .hist .s{font-size:.85rem; color:var(--ink); line-height:1.5; margin-top:2px;}
@@ -213,73 +196,73 @@ section[data-testid="stSidebar"] .stRadio label{font-size:.86rem;}
 /* ---- inputs ----------------------------------------------------------- */
 .stTextInput input, .stTextArea textarea, .stDateInput input,
 div[data-baseweb="select"] > div, div[data-baseweb="input"]{
-  background:rgba(255,255,255,.05) !important;
+  background:#FFFFFF !important;
   border:1px solid var(--edge) !important;
-  color:var(--ink) !important; border-radius:11px !important;
+  color:var(--ink) !important; border-radius:10px !important;
 }
 .stTextInput input:focus, .stTextArea textarea:focus{
-  border-color:rgba(216,177,74,.62) !important;
-  box-shadow:0 0 0 3px rgba(216,177,74,.14) !important;
+  border-color:var(--navy) !important;
+  box-shadow:0 0 0 3px rgba(31,53,97,.14) !important;
 }
 .stTextArea textarea::placeholder, .stTextInput input::placeholder{
-  color:rgba(167,178,204,.5) !important;
+  color:#9AA1AE !important;
 }
 div[data-testid="stFileUploaderDropzone"]{
-  background:rgba(255,255,255,.035) !important;
-  border:1px dashed rgba(255,255,255,.20) !important;
+  background:var(--card-2) !important;
+  border:1.5px dashed var(--edge-2) !important;
   border-radius:12px; padding:.55rem 1rem; min-height:0;
 }
 div[data-testid="stFileUploaderDropzone"]:hover{
-  border-color:rgba(216,177,74,.5) !important; background:rgba(216,177,74,.05) !important;
+  border-color:var(--navy) !important; background:var(--navy-soft) !important;
 }
 
 /* radios rendered as pills */
 .stRadio [role="radiogroup"]{gap:7px; flex-wrap:wrap;}
 .stRadio [role="radiogroup"] > label{
-  background:rgba(255,255,255,.05); border:1px solid var(--edge);
+  background:#FFFFFF; border:1px solid var(--edge);
   border-radius:999px; padding:5px 14px; margin:0;
   transition:border-color .14s, background .14s;
 }
 .stRadio [role="radiogroup"] > label:hover{border-color:var(--edge-2);}
 .stRadio [role="radiogroup"] > label:has(input:checked){
-  background:rgba(216,177,74,.16); border-color:rgba(216,177,74,.55);
+  background:var(--navy-soft); border-color:var(--navy);
 }
 .stRadio [role="radiogroup"] > label > div:first-child{display:none;}
 
 /* buttons */
 .stButton > button{
-  background:rgba(255,255,255,.06); border:1px solid var(--edge);
-  color:var(--ink); border-radius:11px; font-weight:500;
+  background:#FFFFFF; border:1px solid var(--edge);
+  color:var(--ink); border-radius:10px; font-weight:500;
   transition:border-color .14s, background .14s, transform .08s;
 }
-.stButton > button:hover{border-color:var(--edge-2); background:rgba(255,255,255,.10);}
+.stButton > button:hover{border-color:var(--navy); color:var(--navy); background:#FFFFFF;}
 .stButton > button:active{transform:translateY(1px);}
 .stButton > button[kind="primary"]{
-  background:linear-gradient(135deg,rgba(216,177,74,.95),rgba(240,217,138,.88));
-  color:#1C1505 !important; border:1px solid rgba(255,255,255,.3); font-weight:650;
-  box-shadow:0 8px 26px rgba(216,177,74,.30);
+  background:var(--navy); color:#FFFFFF !important; border:1px solid var(--navy);
+  font-weight:650; box-shadow:0 6px 18px -8px rgba(31,53,97,.55);
 }
-.stButton > button[kind="primary"]:hover{box-shadow:0 10px 32px rgba(216,177,74,.44);}
+.stButton > button[kind="primary"] *{color:#FFFFFF !important;}
+.stButton > button[kind="primary"]:hover{background:var(--navy-2); border-color:var(--navy-2);}
 .stDownloadButton > button{
-  background:rgba(255,255,255,.06); border:1px solid var(--edge);
-  color:var(--ink); border-radius:11px;
+  background:#FFFFFF; border:1px solid var(--edge);
+  color:var(--ink); border-radius:10px;
 }
-.stDownloadButton > button:hover{border-color:rgba(216,177,74,.5);}
+.stDownloadButton > button:hover{border-color:var(--navy); color:var(--navy);}
 
 /* tabs — Streamlit renders each tab as a div[role=tab], not a button */
 .stTabs [role="tablist"]{
   gap:5px; border-bottom:1px solid var(--edge); flex-wrap:wrap;
 }
 .stTabs [role="tab"]{
-  background:rgba(255,255,255,.04); border:1px solid var(--edge);
-  border-bottom:none; border-radius:11px 11px 0 0; padding:6px 11px;
+  background:var(--card-2); border:1px solid var(--edge);
+  border-bottom:none; border-radius:10px 10px 0 0; padding:6px 11px;
   color:var(--dim) !important; font-size:.78rem; white-space:nowrap;
   transition:background .14s, color .14s;
 }
-.stTabs [role="tab"]:hover{background:rgba(255,255,255,.08); color:var(--ink) !important;}
+.stTabs [role="tab"]:hover{background:#FFFFFF; color:var(--ink) !important;}
 .stTabs [role="tab"][aria-selected="true"]{
-  background:var(--glass-2) !important; color:var(--ink) !important;
-  border-color:var(--edge-2); box-shadow:inset 0 2px 0 var(--brass);
+  background:#FFFFFF !important; color:var(--ink) !important;
+  border-color:var(--edge-2); box-shadow:inset 0 2px 0 var(--navy);
 }
 .stTabs [role="tab"] p{font-size:.78rem !important; margin:0;}
 .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"]{display:none;}
@@ -287,21 +270,18 @@ div[data-testid="stFileUploaderDropzone"]:hover{
 
 /* expanders, metrics, tables, alerts */
 div[data-testid="stExpander"] details{
-  background:var(--glass); border:1px solid var(--edge) !important; border-radius:13px;
-  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  background:var(--card); border:1px solid var(--edge) !important; border-radius:13px;
 }
 div[data-testid="stExpander"] summary{color:var(--ink); font-size:.86rem;}
 div[data-testid="stMetricValue"]{font-family:var(--serif);}
 div[data-testid="stDataFrame"], div[data-testid="stDataEditor"]{
   border:1px solid var(--edge); border-radius:12px; overflow:hidden;
 }
-div[data-testid="stNotification"], .stAlert{
-  background:var(--glass-2) !important; border:1px solid var(--edge) !important;
-  border-radius:12px; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
-}
+/* Alerts keep Streamlit's own colours: in light mode the tint is the message. */
+div[data-testid="stNotification"], .stAlert{border-radius:12px;}
 .stCode, pre{border-radius:12px !important;}
 ::-webkit-scrollbar{width:10px; height:10px;}
-::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14); border-radius:99px;}
+::-webkit-scrollbar-thumb{background:rgba(27,35,51,.18); border-radius:99px;}
 ::-webkit-scrollbar-track{background:transparent;}
 </style>
 """
