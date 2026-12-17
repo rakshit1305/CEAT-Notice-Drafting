@@ -94,7 +94,7 @@ div[class*="st-key-glass"], div[data-testid="stVerticalBlockBorderWrapper"]{
   border:1px solid var(--edge) !important;
   border-radius:14px !important;
   box-shadow:0 1px 2px rgba(27,35,51,.04), 0 10px 28px -20px rgba(27,35,51,.22);
-  padding:16px 18px;
+  padding:14px 16px;
 }
 
 /* ---- the output column follows you down the questions ----------------- */
@@ -188,33 +188,54 @@ section[data-testid="stSidebar"] .stRadio label{font-size:.86rem;}
   font-family:var(--sans);}
 
 /* ---- history ---------------------------------------------------------- */
-.hist{background:var(--card-2); border:1px solid var(--edge); border-radius:12px;
-  padding:11px 14px; margin-bottom:8px;}
+.hist{padding:0; margin:0 0 2px;}
 .hist .t{font-size:.72rem; color:var(--faint); font-family:ui-monospace,monospace;}
 .hist .s{font-size:.85rem; color:var(--ink); line-height:1.5; margin-top:2px;}
 
 /* ---- inputs ----------------------------------------------------------- */
-.stTextInput input, .stTextArea textarea, .stDateInput input,
-div[data-baseweb="select"] > div, div[data-baseweb="input"]{
-  background:#FFFFFF !important;
-  border:1px solid var(--edge) !important;
-  color:var(--ink) !important; border-radius:10px !important;
+/* Streamlit draws the box on the root element. The field inside stays bare,
+   or every input shows a border inside a border. */
+[data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"],
+[data-testid="stDateInputField"], [data-testid="stNumberInputContainer"],
+[data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"],
+div[data-baseweb="select"] > div{
+  background:#FFFFFF !important; border:1px solid var(--edge) !important;
+  border-radius:10px !important; box-shadow:none !important; overflow:hidden;
 }
-.stTextInput input:focus, .stTextArea textarea:focus{
-  border-color:var(--navy) !important;
-  box-shadow:0 0 0 3px rgba(31,53,97,.14) !important;
+[data-testid="stTextInputRootElement"]:focus-within, [data-testid="stTextAreaRootElement"]:focus-within,
+[data-testid="stDateInputField"]:focus-within, [data-testid="stNumberInputContainer"]:focus-within,
+[data-testid="stSelectbox"] [role="group"]:focus-within, [data-testid="stMultiSelect"] [role="group"]:focus-within,
+div[data-baseweb="select"] > div:focus-within{
+  border-color:var(--navy) !important; box-shadow:0 0 0 3px rgba(31,53,97,.12) !important;
+}
+.stTextInput input, .stTextArea textarea, .stDateInput input, .stNumberInput input{
+  background:transparent !important; border:0 !important; box-shadow:none !important;
+  color:var(--ink) !important; border-radius:0 !important; outline:none !important;
+}
+/* the show-password eye and the number steppers sit inside the box */
+[data-testid="stTextInputRootElement"] button, [data-testid="stNumberInputContainer"] button{
+  background:transparent !important; border:0 !important;
+}
+/* browser autofill paints the field blue; keep it white like the rest */
+input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus{
+  -webkit-box-shadow:0 0 0 1000px #FFFFFF inset !important;
+  -webkit-text-fill-color:var(--ink) !important; caret-color:var(--ink);
 }
 .stTextArea textarea::placeholder, .stTextInput input::placeholder{
   color:#9AA1AE !important;
 }
-div[data-testid="stFileUploaderDropzone"]{
+[data-testid="stFileUploaderDropzone"]{
   background:var(--card-2) !important;
   border:1.5px dashed var(--edge-2) !important;
-  border-radius:12px; padding:.55rem 1rem; min-height:0;
+  border-radius:12px !important; padding:.55rem .8rem !important; min-height:0;
 }
-div[data-testid="stFileUploaderDropzone"]:hover{
+[data-testid="stFileUploaderDropzone"]:hover{
   border-color:var(--navy) !important; background:var(--navy-soft) !important;
 }
+[data-testid="stFileUploaderDropzone"] button{background:#FFFFFF !important; border:1px solid var(--edge) !important;}
+/* file names and other inline code: quiet, not Streamlit's green */
+.stMarkdown code{color:var(--ink); background:#EFEEE8; border-radius:5px;
+  padding:1px 6px; font-size:.82em;}
 
 /* radios rendered as pills */
 .stRadio [role="radiogroup"]{gap:7px; flex-wrap:wrap;}
@@ -251,20 +272,20 @@ div[data-testid="stFileUploaderDropzone"]:hover{
 
 /* tabs — Streamlit renders each tab as a div[role=tab], not a button */
 .stTabs [role="tablist"]{
-  gap:5px; border-bottom:1px solid var(--edge); flex-wrap:wrap;
+  gap:0 16px; border-bottom:1px solid var(--edge); flex-wrap:wrap;
 }
 .stTabs [role="tab"]{
-  background:var(--card-2); border:1px solid var(--edge);
-  border-bottom:none; border-radius:10px 10px 0 0; padding:6px 11px;
-  color:var(--dim) !important; font-size:.78rem; white-space:nowrap;
-  transition:background .14s, color .14s;
+  background:transparent; border:0; border-bottom:2px solid transparent;
+  border-radius:0; padding:6px 1px; margin-bottom:-1px;
+  color:var(--dim) !important; font-size:.8rem; white-space:nowrap;
+  transition:color .14s, border-color .14s;
 }
-.stTabs [role="tab"]:hover{background:#FFFFFF; color:var(--ink) !important;}
+.stTabs [role="tab"]:hover{color:var(--ink) !important;}
 .stTabs [role="tab"][aria-selected="true"]{
-  background:#FFFFFF !important; color:var(--ink) !important;
-  border-color:var(--edge-2); box-shadow:inset 0 2px 0 var(--navy);
+  background:transparent !important; color:var(--ink) !important;
+  border-bottom-color:var(--navy); font-weight:600;
 }
-.stTabs [role="tab"] p{font-size:.78rem !important; margin:0;}
+.stTabs [role="tab"] p{font-size:.8rem !important; margin:0;}
 .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"]{display:none;}
 .stTabs [role="tabpanel"]{padding-top:14px;}
 
@@ -1078,10 +1099,11 @@ def documents_box():
         take_uploads(up)
 
         for dg, d in list(DOCS.items()):
-            c1, c2 = st.columns([5, 1])
+            c1, c2 = st.columns([9, 1], vertical_alignment="center")
             icon = {"tables": "📊", "text": "📄", "image": "🖼️", "error": "⚠️"}.get(d.kind, "📄")
             c1.markdown(f"{icon} `{d.name}`" + (f" — {d.note}" if d.note else ""))
-            c2.button("remove", key=f"rm_{KIND}_{dg}", on_click=_drop_doc, args=(dg,))
+            c2.button("✕", key=f"rm_{KIND}_{dg}", on_click=_drop_doc, args=(dg,),
+                      help=f"Remove {d.name}")
         if DOCS:
             st.caption("Every file listed is carried into the annexure list.")
 
