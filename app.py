@@ -97,6 +97,20 @@ div[class*="st-key-glass"], div[data-testid="stVerticalBlockBorderWrapper"]{
   padding:14px 16px;
 }
 
+/* forms (the sign-in box) are cards too, not Streamlit's darker outline */
+[data-testid="stForm"]{
+  background:var(--card); border:1px solid var(--edge) !important;
+  border-radius:14px !important; padding:16px 18px !important;
+  box-shadow:0 1px 2px rgba(27,35,51,.04), 0 10px 28px -20px rgba(27,35,51,.22);
+}
+
+/* the ✕ that drops a file sits in a narrow column: no side padding, or the
+   glyph is clipped to a ">" */
+[class*="st-key-rm_"] button{
+  padding:4px 0 !important; width:100%; min-width:30px; justify-content:center;
+}
+[class*="st-key-rm_"] button p{ overflow:visible; text-overflow:clip; }
+
 /* ---- the output column follows you down the questions ----------------- */
 /* the column must stretch to the row's height or sticky has nowhere to travel */
 div[data-testid="stColumn"]{align-self:stretch;}
