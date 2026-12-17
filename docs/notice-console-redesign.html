@@ -1,0 +1,802 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light only">
+<title>Notice console redesign</title>
+<style>
+/* Light only. Navy leads, brass marks a standard answer, green marks what came from the papers,
+   red marks a deadline. Same serif and sans stacks as the console, so nothing loads from outside. */
+:root{
+  color-scheme:light only;
+  --page:#f4f3ef; --panel:#fff; --panel-2:#fafaf7; --hover:#f0efe9;
+  --line:#e2e0d8; --line-2:#edebe5;
+  --ink:#1b2333; --ink-2:#4a5468; --ink-3:#687185;
+  --navy:#1f3561; --navy-2:#2b4679; --navy-soft:#e9eef7;
+  --brass:#83631a; --brass-soft:#f7efdb; --brass-line:#e6d3a2;
+  --green:#1d6a46; --green-soft:#e6f2eb; --green-line:#c3e0cf;
+  --red:#a3242c; --red-soft:#fcefef; --red-line:#f0cdd0;
+  --amber:#875606; --amber-soft:#fdf4e2; --amber-line:#f0d9a8;
+  --serif:Georgia,'Iowan Old Style','Palatino Linotype','Times New Roman',serif;
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--page)}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+
+.wrap{max-width:1380px;margin:0 auto;padding:28px 20px 56px}
+
+/* ---- page head --------------------------------------------------------- */
+.head{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between}
+.head h1{font-family:var(--serif);font-weight:600;font-size:clamp(1.5rem,3vw,1.9rem);letter-spacing:-.01em;margin:0}
+.head p{margin:6px 0 0;color:var(--ink-2);max-width:70ch;font-size:.9rem}
+.switch{display:inline-flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);
+  border-radius:999px;padding:6px 14px 6px 6px;cursor:pointer;font-size:.8rem;font-weight:600}
+.switch .knob{width:34px;height:20px;border-radius:999px;background:#d9d7cf;position:relative;transition:background .15s}
+.switch .knob::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 2px rgba(0,0,0,.2);transition:left .15s}
+.switch[aria-pressed="true"] .knob{background:var(--brass)}
+.switch[aria-pressed="true"] .knob::after{left:16px}
+
+/* ---- the console frame ------------------------------------------------- */
+.console{margin-top:22px;display:grid;grid-template-columns:212px minmax(0,1fr) minmax(0,1.05fr);
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:clip;
+  box-shadow:0 1px 2px rgba(27,35,51,.04),0 10px 30px -18px rgba(27,35,51,.18)}
+@media (max-width:1180px){.console{grid-template-columns:minmax(0,1fr)}}
+
+/* rail */
+.rail{background:var(--panel-2);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;min-width:0}
+.brand{padding:0 8px 16px;margin-bottom:6px;border-bottom:1px solid var(--line-2)}
+.brand b{display:block;font-family:var(--serif);font-size:1.02rem;font-weight:600}
+.brand span{font-size:.74rem;color:var(--ink-3)}
+.group{margin-top:12px}
+.group h5{margin:0 0 4px;padding:0 10px;font-size:.66rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.rail button.t{display:block;width:100%;text-align:left;background:none;border:0;border-radius:7px;
+  padding:7px 10px;font-size:.82rem;color:var(--ink-2);cursor:pointer}
+.rail button.t:hover{background:var(--hover);color:var(--ink)}
+.rail button.t[aria-current="true"]{background:var(--navy);color:#fff;font-weight:600}
+.rail .foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line-2)}
+.rail .foot button{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 10px;font-size:.8rem;color:var(--ink-2);cursor:pointer;border-radius:7px}
+.rail .foot button:hover{background:var(--hover)}
+@media (max-width:1180px){
+  .rail{border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:flex-start;gap:4px 14px}
+  .brand{width:100%;border-bottom:0;padding-bottom:4px;margin:0}
+  .group{margin:0}
+  .group .list{display:flex;flex-wrap:wrap;gap:2px}
+  .rail button.t{width:auto}
+  .rail .foot{display:none}
+}
+
+/* work column */
+.work{padding:22px 24px 28px;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1180px){.work{border-right:0;border-bottom:1px solid var(--line)}}
+.typehead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.typehead h2{margin:0;font-family:var(--serif);font-size:1.4rem;font-weight:600;letter-spacing:-.01em}
+.typehead p{margin:2px 0 0;width:100%;color:var(--ink-2);font-size:.86rem}
+.tier{font-size:.68rem;font-weight:700;letter-spacing:.04em;padding:3px 9px;border-radius:999px;border:1px solid}
+.tier.ok{color:var(--green);background:var(--green-soft);border-color:var(--green-line)}
+.tier.rev{color:var(--amber);background:var(--amber-soft);border-color:var(--amber-line)}
+.tier.free{color:var(--ink-2);background:var(--hover);border-color:var(--line)}
+
+/* deadline card */
+.due{margin-top:16px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;align-items:start;
+  border:1px solid var(--red-line);background:var(--red-soft);border-radius:11px;padding:13px 15px}
+.due .when{border-right:1px solid var(--red-line);padding-right:18px;min-width:128px}
+.due .when small{display:block;font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--red)}
+.due .when strong{display:block;font-family:var(--serif);font-size:1.32rem;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.25;margin-top:2px}
+.due .why{font-size:.83rem;color:var(--ink-2)}
+.due .why b{color:var(--ink)}
+.badge{display:inline-block;margin-top:7px;font-size:.72rem;font-weight:700;border-radius:999px;padding:2px 9px;border:1px solid}
+.badge.cool{color:var(--green);background:#fff;border-color:var(--green-line)}
+.badge.warm{color:var(--amber);background:#fff;border-color:var(--amber-line)}
+.badge.hot{color:#fff;background:var(--red);border-color:var(--red)}
+.due.calm{border-color:#d3dcec;background:var(--navy-soft)}
+.due.calm .when{border-right-color:#d3dcec}
+.due.calm .when small{color:var(--navy)}
+.due.soon{border-color:var(--amber-line);background:var(--amber-soft)}
+.due.soon .when{border-right-color:var(--amber-line)}
+.due.soon .when small{color:var(--amber)}
+.due.warn{border-color:var(--amber-line);background:var(--amber-soft);grid-template-columns:minmax(0,1fr)}
+.due.warn .why b{color:var(--amber)}
+.due.switch{border-color:#cfd9ec;background:var(--navy-soft);grid-template-columns:minmax(0,1fr)}
+.due .act{margin-top:9px;background:var(--navy);color:#fff;border:0;border-radius:8px;padding:7px 13px;font-size:.8rem;font-weight:600;cursor:pointer}
+@media (max-width:520px){.due{grid-template-columns:minmax(0,1fr)}.due .when{border-right:0;padding-right:0}}
+
+/* steps */
+.step{margin-top:22px;padding-top:18px;border-top:1px solid var(--line-2)}
+.step-h{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+.step-h .n{flex:none;width:22px;height:22px;border-radius:50%;background:var(--navy-soft);color:var(--navy);font-size:.72rem;font-weight:700;display:grid;place-items:center}
+.step-h h3{margin:0;font-size:.95rem;font-weight:650;letter-spacing:-.005em}
+.step-h .meta{margin-left:auto;font-size:.76rem;color:var(--ink-3)}
+
+.need{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.need li{display:inline-flex;align-items:center;gap:6px;font-size:.76rem;border-radius:999px;padding:3px 10px 3px 7px;border:1px solid}
+.need li.have{color:var(--green);background:var(--green-soft);border-color:var(--green-line)}
+.need li.miss{color:var(--ink-2);background:#fff;border-color:var(--line);border-style:dashed}
+.need li.skip{color:var(--ink-3);background:var(--panel-2);border-color:var(--line-2)}
+.need li i{font-style:normal;font-weight:700;width:12px;text-align:center}
+
+.drop{display:flex;align-items:center;gap:10px 14px;border:1.5px dashed var(--line);border-radius:10px;padding:12px 14px;background:var(--panel-2)}
+.drop span{flex:1 1 auto;min-width:0;font-size:.84rem;color:var(--ink-2)}
+.drop span b{color:var(--ink)}
+.btn2{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 13px;font-size:.8rem;font-weight:600;cursor:pointer}
+.btn2:hover{border-color:var(--navy);color:var(--navy)}
+.drop .btn2{flex:none}
+
+.files{list-style:none;margin:8px 0 0;padding:0;border:1px solid var(--line-2);border-radius:10px;overflow:hidden}
+.files li{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:.8rem;min-width:0}
+.files li+li{border-top:1px solid var(--line-2)}
+.files .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.files .st{color:var(--green);font-size:.74rem;white-space:nowrap}
+.files label{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:.74rem;color:var(--ink-2);cursor:pointer;white-space:nowrap}
+.tog{appearance:none;width:28px;height:16px;border-radius:999px;background:#d9d7cf;position:relative;cursor:pointer;margin:0;flex:none;transition:background .15s}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s}
+.tog:checked{background:var(--navy)}
+.tog:checked::after{left:14px}
+
+.read{border:1px solid var(--line-2);border-radius:10px;padding:4px 14px 10px;background:var(--panel)}
+.read dl{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px}
+@media (max-width:520px){.read dl{grid-template-columns:minmax(0,1fr)}}
+.read dl div{padding:8px 0;border-bottom:1px solid var(--line-2);min-width:0}
+.read dt{font-size:.7rem;color:var(--ink-3);font-weight:600;letter-spacing:.02em}
+.read dd{margin:1px 0 0;font-size:.84rem;font-weight:600;overflow-wrap:anywhere}
+.link{display:inline-block;margin-top:9px;background:none;border:0;padding:0;color:var(--navy);font-size:.8rem;font-weight:600;cursor:pointer}
+.link:hover{text-decoration:underline}
+
+.field{margin-bottom:12px;min-width:0}
+.field>label,.field>.lab{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 7px;font-size:.82rem;font-weight:600;margin-bottom:5px}
+.field .hint{font-weight:400;font-size:.74rem;color:var(--ink-3)}
+.field .under{margin-top:4px;font-size:.74rem;color:var(--ink-3)}
+.tag{font-size:.64rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;border-radius:4px;padding:1px 6px;border:1px solid}
+.tag.std{color:var(--brass);background:var(--brass-soft);border-color:var(--brass-line)}
+.tag.got{color:var(--green);background:var(--green-soft);border-color:var(--green-line)}
+.ctl{width:100%;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:.84rem;min-height:38px}
+.ctl:hover{border-color:#cfcdc4}
+.ctl:focus{outline:2px solid var(--navy);outline-offset:0;border-color:var(--navy)}
+select.ctl{appearance:none;padding-right:32px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);
+  background-position:calc(100% - 16px) 52%,calc(100% - 11px) 52%;background-size:5px 5px;background-repeat:no-repeat}
+textarea.ctl{resize:vertical;min-height:64px;line-height:1.45}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+@media (max-width:520px){.two{grid-template-columns:1fr}}
+.checks{border:1px solid var(--line);border-radius:8px;padding:6px 11px;background:#fff}
+.checks label{display:flex;gap:9px;align-items:center;padding:4px 0;font-size:.83rem;cursor:pointer}
+.checks input{accent-color:var(--navy);width:15px;height:15px;margin:0}
+
+details.more{margin-top:4px;border:1px solid var(--line-2);border-radius:10px;background:var(--panel-2)}
+details.more summary{cursor:pointer;list-style:none;padding:10px 13px;font-size:.82rem;font-weight:600;display:flex;gap:8px;align-items:center}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::before{content:"+";width:14px;color:var(--navy);font-weight:700}
+details.more[open] summary::before{content:"–"}
+details.more summary span{margin-left:auto;font-weight:400;color:var(--ink-3);font-size:.76rem}
+details.more ul{margin:0;padding:0 13px 10px 35px;font-size:.82rem;color:var(--ink-2)}
+details.more li{padding:3px 0}
+
+.go{margin-top:20px;width:100%;background:var(--navy);color:#fff;border:0;border-radius:10px;padding:13px;font-size:.95rem;font-weight:650;cursor:pointer}
+.go:hover{background:var(--navy-2)}
+.go-note{margin:8px 0 0;text-align:center;font-size:.76rem;color:var(--ink-3)}
+
+/* preview column */
+.preview{background:var(--panel-2);padding:20px 22px 24px;min-width:0}
+.sticky{position:sticky;top:14px}
+.ptop{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.tabs{display:inline-flex;flex-wrap:wrap;gap:2px;background:var(--hover);border-radius:9px;padding:3px}
+.tabs button{background:none;border:0;border-radius:7px;padding:5px 11px;font-size:.78rem;font-weight:600;color:var(--ink-2);cursor:pointer}
+.tabs button[aria-selected="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(27,35,51,.12)}
+.tabs .ct{display:inline-block;min-width:18px;margin-left:5px;padding:0 5px;border-radius:999px;background:var(--line-2);font-size:.68rem;color:var(--ink-2)}
+.tabs .ct.alert{background:var(--red);color:#fff}
+.dis{padding:2px 16px}
+.drow{padding:14px 0}
+.drow+.drow{border-top:1px solid var(--line-2)}
+.dh{font-weight:650;font-size:.88rem;margin-bottom:8px}
+.said{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.src{border:1px solid var(--line-2);border-radius:8px;padding:7px 10px;font-size:.82rem;background:var(--panel-2);min-width:0}
+.src small{display:block;font-size:.7rem;color:var(--ink-3);font-weight:600;margin-bottom:1px}
+.opts{display:flex;flex-direction:column;gap:5px;margin-top:10px}
+.opts label{display:flex;gap:8px;align-items:center;font-size:.83rem;cursor:pointer}
+.opts input{accent-color:var(--navy);margin:0;width:15px;height:15px;flex:none}
+.dwhy{margin:8px 0 0;font-size:.76rem;color:var(--ink-3)}
+.settle{display:block;margin:16px auto 0;text-align:center;color:var(--red)}
+@media (max-width:520px){.said{grid-template-columns:1fr}}
+
+.paper{background:#fff;color:#22252b;border:1px solid #e4e2da;border-radius:6px;
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 14px 30px -18px rgba(27,35,51,.28);
+  padding:26px 30px 16px;font-family:var(--serif);font-size:.8rem;line-height:1.62}
+.lh{text-align:center;padding-bottom:10px;border-bottom:1.5px solid #22252b;margin-bottom:12px}
+.lh b{display:block;font-size:1.05rem;letter-spacing:.01em}
+.lh span{display:block;font-size:.66rem;color:#5f636b;line-height:1.5}
+.pmeta{display:flex;justify-content:space-between;gap:10px;font-size:.72rem;margin-bottom:10px}
+.pmeta .mode{font-weight:700;letter-spacing:.04em}
+.paper .sub{margin:0 0 10px}
+.paper p{margin:0 0 9px;text-align:justify;hyphens:auto}
+.body{position:relative;max-height:330px;overflow:hidden}
+.body.cut::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(rgba(255,255,255,0),#fff)}
+.ptab{width:100%;border-collapse:collapse;font-size:.7rem;margin:4px 0 10px}
+.ptab th,.ptab td{border:1px solid #cfd2d8;padding:4px 7px;text-align:left}
+.ptab thead th{background:#eef1f5;font-weight:600}
+.ptab tfoot th{background:#f6f7f9}
+.ptab .r{text-align:right;font-variant-numeric:tabular-nums}
+.pfoot{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #dcdfe4;margin-top:8px;padding-top:7px;font-family:var(--sans);font-size:.62rem;color:#70747c}
+.pfoot span:last-child{white-space:nowrap;flex:none}
+.pfoot span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+.out{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.out button{flex:1;min-width:100px;border-radius:9px;padding:10px;font-size:.82rem;font-weight:600;cursor:pointer;border:1px solid var(--line);background:#fff}
+.out button:hover{border-color:var(--navy);color:var(--navy)}
+.out button.pri{background:var(--navy);border-color:var(--navy);color:#fff}
+.out button.pri:hover{background:var(--navy-2);color:#fff}
+
+.pane{background:#fff;border:1px solid var(--line-2);border-radius:10px;padding:6px 16px}
+.pane .row{display:flex;gap:11px;padding:11px 0;font-size:.84rem;align-items:flex-start}
+.pane .row+.row{border-top:1px solid var(--line-2)}
+.pane .ic{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:.7rem;font-weight:700;margin-top:1px}
+.ic.ok{background:var(--green-soft);color:var(--green)}
+.ic.warn{background:var(--amber-soft);color:var(--amber)}
+.ic.info{background:var(--navy-soft);color:var(--navy)}
+.pane .row small{display:block;color:var(--ink-3);font-size:.75rem}
+.pane .row .btn2{margin-left:auto;flex:none}
+
+/* design notes */
+.note{display:none;margin-top:10px;background:var(--brass-soft);border-left:3px solid var(--brass);border-radius:0 8px 8px 0;
+  padding:9px 12px;font-size:.78rem;line-height:1.5;color:var(--ink-2)}
+.note b{color:var(--brass)}
+body.notes .note{display:block}
+
+/* summary */
+.summary{margin-top:30px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.sbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;border-top:3px solid var(--line)}
+.sbox h4{margin:0 0 10px;font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.sbox.a{border-top-color:var(--ink-3)} .sbox.a h4{color:var(--ink-2)}
+.sbox.b{border-top-color:var(--brass)} .sbox.b h4{color:var(--brass)}
+.sbox.c{border-top-color:var(--green)} .sbox.c h4{color:var(--green)}
+.sbox.d{border-top-color:var(--red)} .sbox.d h4{color:var(--red)}
+.sbox ul{margin:0;padding-left:16px;font-size:.84rem;color:var(--ink-2);display:flex;flex-direction:column;gap:6px}
+.sbox strong{color:var(--ink);font-weight:650}
+.foot-note{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);font-size:.76rem;color:var(--ink-3)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="head">
+    <div>
+      <h1>Notice console redesign</h1>
+      <p>Proposed screen for CEAT Legal's notice drafting console. Pick a notice type on the left. Each type asks for its own papers, reads what it can, and leaves a short set of decisions, with CEAT's usual terms already filled in.</p>
+    </div>
+    <button class="switch" id="nb" type="button" aria-pressed="false"><span class="knob"></span>Design notes</button>
+  </header>
+
+  <div class="console">
+    <nav class="rail" id="rail" aria-label="Notice types">
+      <div class="brand"><b>CEAT Legal</b><span>Notice drafting</span></div>
+      <div class="group"><h5>CEAT wording</h5><div class="list" id="g-ok"></div></div>
+      <div class="group"><h5>For legal review</h5><div class="list" id="g-rev"></div></div>
+      <div class="group"><h5>Anything else</h5><div class="list" id="g-free"></div></div>
+      <div class="foot"><button type="button">History</button><button type="button">Settings and users</button></div>
+    </nav>
+
+    <main class="work" id="work"></main>
+
+    <aside class="preview">
+      <div class="sticky">
+        <div class="ptop">
+          <div class="tabs" role="tablist" aria-label="Draft views">
+            <button role="tab" data-tab="draft" aria-selected="true">Draft</button>
+            <button role="tab" data-tab="dis" aria-selected="false">Disagreements<span class="ct" id="c-dis"></span></button>
+            <button role="tab" data-tab="notes" aria-selected="false">Review notes<span class="ct" id="c-notes"></span></button>
+            <button role="tab" data-tab="checks" aria-selected="false">Checklist<span class="ct" id="c-checks"></span></button>
+            <button role="tab" data-tab="hist" aria-selected="false">History</button>
+          </div>
+        </div>
+        <div id="pview"></div>
+        <div class="out"><button class="pri" type="button">Word</button><button type="button">PDF</button><button type="button">Copy text</button></div>
+        <div class="note"><b>Looks as it will in Word.</b> Tables print as tables, the letterhead appears once, and the footer carries the subject and the page count, as the Word file now does.</div>
+        <div class="note"><b>PDF added.</b> Legal circulates PDFs. This needs LibreOffice on the server to convert the Word file.</div>
+      </div>
+    </aside>
+  </div>
+
+  <section class="summary" aria-label="What changes">
+    <div class="sbox a">
+      <h4>Off the screen</h4>
+      <ul>
+        <li><strong>Readiness percentage</strong> — it counts boxes, not sense</li>
+        <li><strong>Model and connection status</strong> — moved into Settings</li>
+        <li><strong>The grey "Read from the documents" echo</strong> under each answer</li>
+        <li><strong>Paragraph-long helper text</strong></li>
+        <li><strong>The instructions box at the top</strong> — moved to the end</li>
+      </ul>
+    </div>
+    <div class="sbox b">
+      <h4>Filled in, changeable</h4>
+      <ul>
+        <li><strong>Interest</strong> and <strong>time to comply</strong>, by type</li>
+        <li><strong>Jurisdiction</strong> — Mumbai</li>
+        <li><strong>Served by</strong> — speed post</li>
+        <li><strong>Signed by</strong> — from the authorised list</li>
+        <li><strong>Wind-down duties</strong> ticked to the agreement</li>
+        <li><strong>Party and figures</strong> read from the papers</li>
+      </ul>
+    </div>
+    <div class="sbox c">
+      <h4>New on every type</h4>
+      <ul>
+        <li><strong>A deadline line</strong> worked out from the papers</li>
+        <li><strong>The documents needed</strong>, ticked off as they arrive</li>
+        <li><strong>An annex switch</strong> per file</li>
+        <li><strong>A Disagreements tab</strong> — conflicting sources side by side</li>
+        <li><strong>What changed</strong> after a re-draft</li>
+        <li><strong>Start from the last notice</strong> to the same party</li>
+      </ul>
+    </div>
+    <div class="sbox d">
+      <h4>Needed before building</h4>
+      <ul>
+        <li><strong>CEAT's list of authorised signatories</strong>, with designations</li>
+        <li><strong>Who may override a blocking check</strong>, and how that is recorded</li>
+        <li><strong>The deadline rule per type</strong>, confirmed by legal</li>
+        <li><strong>LibreOffice on the server</strong>, for PDF</li>
+      </ul>
+    </div>
+  </section>
+
+  <p class="foot-note">Mockup for discussion, light mode only. Figures are from the test cases already run.</p>
+</div>
+
+<script>
+/* field: [kind, label, hint, value or options, tag]   tag 0 none · 1 standard · 2 from the papers
+   docs:  [document, state]                              state 1 attached · 0 missing · 2 not needed here */
+var T = [
+{k:"cheque", n:"Cheque bounce", tier:"ok",
+ blurb:"A cheque given against dues has bounced. Statutory demand before prosecution.",
+ due:{kind:"date", label:"Send by", date:"14.07.2026", title:"30-day clock.",
+      text:"The bank's return memo is dated 14.06.2026. The notice must be sent within 30 days of receiving it, or no complaint lies. The drawer then has 15 days from receipt to pay."},
+ docs:[["The cheque",1],["Bank return memo",1],["Invoice it was given against",1],["Dealership agreement",0]],
+ files:[["Cheque 004521.pdf","Read · scan",1],["Bank return memo.pdf","Read · scan",1],["Tax Invoice 0298.pdf","Read · 2 pages",1]],
+ found:[["Noticee","Highway Auto Spares Pvt Ltd"],["Directors","2"],["Cheque","004521 · 05.06.2026"],["Amount","₹2,00,000"],["Bank","HDFC, Sector 17"],["Presented","10.06.2026"],["Returned","14.06.2026 · funds insufficient"],["Invoice","CEAT/CH/2026/0298 · ₹4,48,000"]],
+ nfound:14,
+ fields:[
+  ["sel","Cheque issued by","",["Company, through its director","Sole proprietor","Partnership firm, through a partner","LLP, through a designated partner"],0],
+  ["txt","Amount demanded","the cheque amount, or the balance after part payment","₹2,00,000",0],
+  ["sel","Time to pay","statutory",["15 days"],1],
+  ["sel","Served by","",["Speed post","Speed post and email","Courier"],1],
+  ["sel","Signed by","",["Meena Marar · GM – Legal","Sameer Khan · Sr Manager – Legal"],1],
+  ["txt","Date on the notice","","20.06.2026",0]],
+ rare:["Part payments received since the cheque","Reference number and enclosures","An earlier notice on the same cheque"],
+ rn:"Cheque 004521 is inside its 30-day window, so no cheque is left out.",
+ dis:[{f:"Amount demanded", said:[["Cheque 004521.pdf","₹2,00,000"],["Tax Invoice 0298.pdf","₹4,48,000"]],
+   opts:["The cheque amount, ₹2,00,000","The invoice amount, ₹4,48,000"], use:0,
+   why:"A Section 138 notice demands the amount of the cheque. The rest of the invoice is for a recovery notice."}],
+ paper:{sub:"Legal Notice u/s 138 r/w Section 141 of the Negotiable Instruments Act, 1881",
+  ps:["6. That in part discharge of your admitted liability under the aforesaid invoice, you issued cheque no. 004521 dated 05.06.2026 for INR 2,00,000/- (Rupees Two Lakh Only) drawn on HDFC Bank, Sector 17 Branch, Chandigarh.",
+      "7. That the aforesaid cheque was presented for clearance on 10.06.2026 and returned unpaid on 14.06.2026 for the reason “Funds Insufficient” vide bank memo dated 14.06.2026.",
+      "8. That this notice is issued within 30 (thirty) days of receipt of the information from the bank regarding the return of the cheque."]}},
+
+{k:"recovery", n:"Recovery", tier:"ok",
+ blurb:"Dues unpaid against invoices. Formal demand before proceedings.",
+ due:{kind:"date", label:"Time-barred after", date:"28.05.2029", badge:["Nothing time-barred","cool"], title:"Limitation.",
+      text:"The oldest open invoice is dated 28.05.2026, so three years run to 28.05.2029 at the earliest. Nothing on this list is time-barred."},
+ docs:[["Ledger or statement of account",1],["The invoices",0],["Dealership agreement",1]],
+ files:[["AR Ageing Report.xlsx","Read · Highway's 5 of 510 rows",0],["Dealership Agreement.docx","Read · 9 pages",1]],
+ found:[["Noticee","Highway Auto Spares Pvt Ltd"],["Directors","2"],["Address","Chandigarh – 160002"],["Outstanding","₹12,22,500"],["As on","25.08.2026"],["Invoices","5 open"]],
+ nfound:12,
+ fields:[
+  ["area","How the relationship arose","","Appointed authorised dealer in 2021 for supply of tyres, tubes and flaps on a running account, 30-day credit.",2],
+  ["sel","Interest","",["8% p.a.","12% p.a.","18% p.a.","No interest"],1],
+  ["sel","Time to pay","use the agreement's period if it sets one",["10 days","15 days","30 days"],1],
+  ["sel","Jurisdiction","",["Mumbai","Chandigarh","Leave out"],1],
+  ["sel","Served by","",["Speed post","Speed post and email","Courier"],1],
+  ["sel","Signed by","",["Meena Marar · GM – Legal","Sameer Khan · Sr Manager – Legal"],1],
+  ["txt","Date on the notice","","01.09.2026",0]],
+ rare:["GST split between principal and tax","Early payment discount","Reference number and enclosures"],
+ rn:"The ageing sheet was cut to Highway's 5 of 510 rows before it was read.",
+ dis:[{f:"Outstanding as on", said:[["AR Ageing Report.xlsx","₹12,22,500 as on 25.08.2026"],["Date on the notice","01.09.2026"]],
+   opts:["State the dues as on 25.08.2026","Get an updated figure from accounts first"], use:0,
+   why:"Payments received in the 7 days between are not in the sheet."}],
+ paper:{sub:"Demand notice for recovery of dues amounting to INR 12,22,500/- along with interest @ 8% p.a.",
+  ps:["7. As per the Company's records, as on 25.08.2026 a total outstanding amount of INR 12,22,500/- is pending from you towards the Said Materials supplied. The Statement of Account is as follows:"],
+  tab:{head:["Sr.","Invoice","Date","Outstanding (INR)"],rows:[["1","CEAT/CH/2026/0298","28.05.2026","4,48,000"],["2","CEAT/CH/2026/0355","10.06.2026","2,00,000"],["3","CEAT/CH/2026/0402","22.06.2026","1,95,000"],["4","CEAT/CH/2026/0448","05.07.2026","2,31,500"],["5","CEAT/CH/2026/0501","18.07.2026","1,48,000"]],total:"12,22,500"},
+  after:["8. Despite the Company's vigorous follow-ups, you have failed to make payment as per the agreed terms and conditions."]}},
+
+{k:"consumer", n:"Consumer reply", tier:"ok",
+ blurb:"A consumer's advocate has served a notice. Answer it paragraph by paragraph.",
+ due:{kind:"warn", title:"Answer every paragraph.",
+      text:"Their notice runs to 8 paragraphs and 4 demands. Anything left unanswered can be read as admitted, so each one gets its own reply."},
+ docs:[["Notice received",1],["Dealer invoice or proof of purchase",1],["Warranty claim record",0],["Inspection report",0]],
+ files:[["Consumer Notice.docx","Read · 8 paragraphs",1],["Dealer Invoice.pdf","Read · 1 page",1]],
+ found:[["Advocate","Shri Rajiv Mehta, Ahmedabad"],["For","Mr. Prakash Desai"],["Their notice","28.07.2026 · M&A/LN/2026/512"],["Paragraphs","8"],["Demands","4, totalling ₹2,32,000"],["Dealer","Sterling Tyre World"]],
+ nfound:16,
+ fields:[
+  ["sel","Warranty claim on our record","their notice says one was lodged on 18.07.2026",["No record — deny, and put to strict proof","Found — give the claim number","Not yet checked"],0],
+  ["sel","Offer inspection as goodwill","",["Yes — 15 days to submit the tyres","Yes — 30 days","No"],1],
+  ["sel","Served by","",["Speed post","Speed post and email","Courier"],1],
+  ["sel","Signed by","",["Meena Marar · GM – Legal","Sameer Khan · Sr Manager – Legal"],1],
+  ["txt","Date on the reply","","08.09.2026",0]],
+ rare:["Reference number and enclosures","Copy marked to the dealer"],
+ rn:"Each of the 8 paragraphs has its own answer.",
+ dis:[{f:"Warranty claim", said:[["Their notice","Lodged on 18.07.2026"],["CEAT's record","No claim found"]],
+   opts:["Deny it, and put them to strict proof","Admit it, once a claim number is found"], use:0,
+   why:"Denied unless the claim turns up on CEAT's record."},
+  {f:"What was paid for the tyres", said:[["Their notice","₹2,32,000 demanded"],["Dealer Invoice.pdf","₹32,000, of which ₹25,000 for four tyres"]],
+   opts:["Answer on the invoice's figures","Leave the figures unanswered"], use:0,
+   why:"Fitting was the dealer's service, and the balance is tax."}],
+ paper:{sub:"Reply to your notice dated 28.07.2026 bearing Ref. No. M&A/LN/2026/512",
+  ps:["C) We note that the Said Notice is accompanied by Tax Invoice No. STW/2026/1184 issued by M/s Sterling Tyre World. That invoice is the dealer's own document, and the sale recorded therein is a sale by that dealer to your client, on the dealer's own account.",
+      "2. We further say that, on your client's own document, the sum of Rs. 32,000/- is not the consideration for the tyres alone: it comprises Rs. 25,000/- towards four tyres, Rs. 1,000/- towards fitting and balancing — a service of the dealer, not a Product supplied by us — and the balance towards tax."]}},
+
+{k:"breach", n:"Breach", tier:"rev",
+ blurb:"A dealer is in breach. Call for it to be cured before terminating.",
+ due:{kind:"warn", title:"The cure period runs from receipt,",
+      text:"not from the date on this notice. Keep the speed post tracking: the termination notice will have to say when this one was received."},
+ docs:[["Dealership agreement",1],["Ledger or statement of account",1],["Reminder emails",1]],
+ files:[["Dealership Agreement.docx","Read · 21 clauses",1],["Statement of Account.pdf","Read · 3 invoices",1],["Payment Reminders.pdf","Read · 2 emails",0]],
+ found:[["Noticee","Deccan Auto Tyres (partnership)"],["Partners","2"],["Agreement","01.04.2024"],["Obligation","Clause 9.1 — pay in 30 days"],["Cure clause","18.1 — 15 days"],["Outstanding","₹7,90,500"],["Reminders","30.06.2026 · 20.07.2026"]],
+ nfound:13,
+ fields:[
+  ["sel","Obligation breached","read from the agreement",["Payment — Clause 9.1","Exclusivity — Clause 6.1","Territory — Clause 4.2","Something else"],2],
+  ["sel","Time to cure","Clause 18.1",["15 days","30 days"],2],
+  ["sel","Interest","",["8% p.a.","12% p.a.","No interest"],1],
+  ["sel","Served by","",["Speed post and email","Speed post","Courier"],1],
+  ["sel","Signed by","",["Meena Marar · GM – Legal","Arjun Nair · Sr Manager – Legal"],1],
+  ["txt","Date on the notice","","08.09.2026",0]],
+ rare:["Reference number and enclosures","Suspend supplies with this notice"],
+ rn:"The 15-day cure period is taken from Clause 18.1.",
+ paper:{sub:"Notice of breach of the Dealership Agreement dated 01.04.2024 — outstanding dues of INR 7,90,500/- — call to cure within 15 days",
+  ps:["10. You are hereby called upon, in terms of Clause 18 of the Agreement, to remedy the aforesaid breach within 15 (FIFTEEN) days from the date of receipt of this notice, by paying the entire outstanding sum together with interest at 8% per annum under Clause 9.2.",
+      "11. Should you fail to cure the breach within the said period, the Company shall be constrained to terminate the Agreement for cause with immediate effect in terms of Clause 19."]}},
+
+{k:"termination", n:"Termination", tier:"rev",
+ blurb:"The agreement ends. Either a cure period has run out, or the ground allows it at once.",
+ due:{kind:"warn", title:"Two traps.",
+      text:"If the ground is an uncured breach, the cure period must actually have run out. Supplies made after it can be read as waiving the breach."},
+ docs:[["The agreement",1],["Earlier breach notice, with proof of delivery",2],["Audit or inspection report",1],["Internal approval",1]],
+ files:[["Dealership Agreement.docx","Read · 15 clauses",1],["Warranty Audit Report.pdf","Read · 19 claims",1],["Approval Emails.pdf","Read · 2 emails",0]],
+ found:[["Noticee","Venkata Rajesh Reddy, proprietor"],["Agreement","15.03.2023"],["Clause","12.1(a) — fraud, no cure period"],["Wrongful credit","₹2,24,400"],["Security deposit","₹1,00,000 held"],["Balance payable","₹1,24,400"]],
+ nfound:15,
+ fields:[
+  ["sel","Ground","",["Fraud or false claims — no cure period","Breach not cured within the period","Convenience, on notice"],2],
+  ["sel","Takes effect","",["Immediately on receipt","On a stated date","At the end of the notice period"],1],
+  ["chk","They must then","ticked from Clause 13.1",["Pay all dues within 15 days","Return unsold stock","Remove signage within 7 days","Stop using the marks","Return the certificate and materials"],2],
+  ["sel","Security deposit","",["Appropriate against dues","Refund at final settlement"],1],
+  ["sel","Served by","",["Registered post A.D. and email","Speed post","Courier"],1],
+  ["sel","Signed by","",["Ramesh Iyer · GM – Legal","Meena Marar · GM – Legal"],1],
+  ["txt","Date on the notice","","22.09.2026",0]],
+ rare:["Jurisdiction","Reference number and enclosures","Copy to the regional office"],
+ rn:"The deposit of ₹1,00,000 is set off, and the balance of ₹1,24,400 is demanded once.",
+ dis:[{f:"Dues", said:[["Instructions","₹1,24,400 due"],["Warranty Audit Report.pdf","₹2,24,400, before the ₹1,00,000 deposit"]],
+   opts:["₹2,24,400, with the deposit set off once","₹1,24,400, with the deposit set off again"], use:0,
+   why:"₹1,24,400 is already net of the deposit. Setting it off again would demand only ₹24,400."}],
+ paper:{sub:"Notice of termination of the Dealership Agreement dated 15.03.2023 under Clause 12.1(a) — false and fraudulent warranty claims",
+  ps:["9. Accordingly, the Company, in exercise of its rights under Clause 12.1(a), hereby terminates the Agreement with immediate effect, such termination taking effect upon your receipt of this notice in terms of Clause 12.4.",
+      "10. (a) The Company hereby appropriates the security deposit of INR 1,00,000/- towards the sum of INR 2,24,400/- refundable by you under Clause 7.4; and",
+      "(b) you are called upon to pay the balance sum of INR 1,24,400/- with interest at 12% per annum, within 15 days of termination."]}},
+
+{k:"renewal", n:"Renewal", tier:"rev",
+ blurb:"The agreement is near expiry. Say whether it is being renewed, and on what terms.",
+ due:{kind:"date", label:"Must reach them by", date:"01.11.2026", title:"60 days before expiry.",
+      text:"The agreement expires on 31.12.2026 and Clause 12.2 asks for 60 days' notice. Late, and it runs out on its own terms."},
+ docs:[["The agreement",1],["Internal proposal and approval",1]],
+ files:[["Dealership Agreement.docx","Read · expiry, Clause 12",1],["Renewal Approval.pdf","Read · revised terms",0]],
+ found:[["Noticee","Om Sai Tyres & Services (partnership)"],["Partners","2"],["Agreement","01.01.2024"],["Expires","31.12.2026"],["Clause","12.2 — 60 days' notice"],["Proposed","3 years, 4 terms revised"]],
+ nfound:11,
+ fields:[
+  ["sel","Renewing or not","",["Renew on revised terms","Renew on existing terms","Do not renew"],0],
+  ["txt","New term","","01.01.2027 to 31.12.2029",0],
+  ["area","Terms being revised","read from the approval","Territory adds Gandhinagar · credit 45 to 30 days · deposit ₹2,00,000 to ₹3,00,000 · annual target ₹1.80 crore.",2],
+  ["txt","They confirm by","","31.10.2026",0],
+  ["sel","Served by","",["Speed post and email","Speed post","Courier"],1],
+  ["sel","Signed by","",["Anand Kulkarni · GM – Legal","Meena Marar · GM – Legal"],1],
+  ["txt","Date on the notice","","22.09.2026",0]],
+ rare:["Wind-down duties if not renewing","Reference number and enclosures"],
+ rn:"The four revised terms are read from the approval note.",
+ paper:{sub:"Notice of renewal of the Dealership Agreement dated 01.01.2024 under Clause 12.2 — proposed renewal for a further term of three years on revised terms",
+  ps:["5. Accordingly, the Company conveys its intention to renew the Agreement for a further term of three (3) years, from 01.01.2027 to 31.12.2029, on the existing terms save and except the following:"],
+  tab:{head:["Term","Existing","Revised"],rows:[["Territory","Ahmedabad","Adds Gandhinagar"],["Credit","45 days","30 days"],["Deposit","₹2,00,000","₹3,00,000"],["Target","None","₹1.80 crore"]]},
+  after:["7. In terms of Clause 12.3, if the Parties have not agreed in writing on or before 31.12.2026, the Agreement shall stand expired on that date."]}},
+
+{k:"fm", n:"Force majeure", tier:"rev",
+ blurb:"Something beyond control has stopped performance. Invoke the clause and hold the position on damages.",
+ due:{kind:"date", label:"Send by", date:"24.09.2026", title:"10 days from the event.",
+      text:"The flood began on 14.09.2026, and Clause 14 asks for notice within 10 days. A late notice can cost the protection, whatever the facts."},
+ docs:[["Supply agreement",1],["Incident or plant report",1],["Order status",1],["Internal approval",0]],
+ files:[["Tyre Supply Agreement.docx","Read · Clause 14",1],["Plant Incident Report.pdf","Read · 1 event",1],["Order Status.pdf","Read · 2 months",0]],
+ found:[["Noticee","Konkan Freight Carriers Pvt Ltd"],["Agreement","01.04.2026"],["Clause","14 — notice within 10 days"],["Event","Flood, 14.09.2026"],["Affected","640 of 800 units"],["Damages clause","9.1 — 0.5% a week"]],
+ nfound:13,
+ fields:[
+  ["area","The event, and when it began","","Flooding of the Chakan TBR plant on 14.09.2026 after about 290 mm of rain in 18 hours, with a red alert declared by the District Collector.",2],
+  ["txt","Expected duration","","Normal production from about 20.10.2026",2],
+  ["area","Steps being taken","","120 units from the Bhiwandi warehouse by 30.09.2026 · restoration on priority · first production after restart allocated to this customer · weekly updates.",0],
+  ["chk","Relief asked for","",["Obligations suspended","Time extended","No liquidated damages","Payment for goods already delivered unaffected"],1],
+  ["sel","Served by","",["Speed post and email","Speed post","Courier"],1],
+  ["sel","Signed by","",["Anjali Rao · GM – Legal","Meena Marar · GM – Legal"],1],
+  ["txt","Date on the notice","","22.09.2026",0]],
+ rare:["Reference number and enclosures","Copy to the key account manager"],
+ rn:"The notice goes 2 days inside the 10-day window.",
+ paper:{sub:"Notice invoking force majeure under Clause 14 of the Tyre Supply Agreement dated 01.04.2026",
+  ps:["3. As a direct consequence, the Company is prevented from delivering the following quantities by their due dates under Clause 4.1:"],
+  tab:{head:["Delivery","Scheduled","Delivered","Affected"],rows:[["September 2026","400","160","240"],["October 2026","400","—","400"]],total:["800","160","640"]},
+  after:["6. Accordingly, the Company invokes force majeure and calls upon you to treat the affected obligations as suspended, with time extended under Clause 14.3, and to note that no liquidated damages under Clause 9.1 shall accrue."]}},
+
+{k:"price", n:"Price revision", tier:"rev",
+ blurb:"Prices move under the variation clause. Show the working and the date they take effect.",
+ due:{kind:"date", label:"Earliest effective date", date:"22.10.2026", badge:["01.11.2026 chosen · safe","cool"], title:"30 days' notice under Clause 4.3.",
+      text:"The notice is dated 22.09.2026, so prices can change no earlier than 22.10.2026."},
+ docs:[["Rate contract",1],["Pricing working",1],["Internal approval",1]],
+ files:[["Rate Contract.docx","Read · Clause 4",1],["Price Working.xlsx","Read · 4 SKUs",0],["Pricing Approval.pdf","Read · effective date",0]],
+ found:[["Noticee","Marudhar Transport Co. Pvt Ltd"],["Contract","01.04.2026"],["Clause","4 — 30 days' notice"],["Base price","₹185/kg, March 2026"],["Jul–Aug average","₹218/kg, +17.84%"],["Revision","+6.2% after the × 0.35 formula"]],
+ nfound:14,
+ fields:[
+  ["txt","Effective from","at least 30 days after the notice","01.11.2026",2],
+  ["sel","Orders already accepted","",["At the existing price","At the revised price"],1],
+  ["sel","Served by","",["Speed post and email","Speed post","Courier"],1],
+  ["sel","Signed by","",["Rohit Malhotra · GM – Legal","Meena Marar · GM – Legal"],1],
+  ["txt","Date on the notice","","22.09.2026",0]],
+ rare:["Reference number and enclosures","A note on GST","New base price for the next revision"],
+ rn:"The working is shown, as the clause calls for.",
+ paper:{sub:"Notice of price revision under Clause 4 of the Rate Contract dated 01.04.2026, effective 01.11.2026",
+  ps:["3. The average RSS-4 price for July and August 2026 has risen to INR 218 per kg, being 17.84% above the Base Price. Applying the Clause 4.2 formula, the revision is +6.2%. The revised prices are:"],
+  tab:{head:["SKU","Size","Existing (INR)","Revised (INR)"],rows:[["TBR-2958","295/80 R22.5","24,500","26,020"],["TBR-1020","10.00 R20","19,800","21,030"],["TBR-0920","9.00 R20","16,900","17,950"],["LCV-0750","7.50-16","6,450","6,850"]]},
+  after:["5. In terms of Clause 4.4, all purchase orders accepted before 01.11.2026 shall be supplied at the existing prices."]}},
+
+{k:"cd", n:"Cease and desist", tier:"rev",
+ blurb:"Someone is using the CEAT marks without authority. Stop it, and keep the evidence.",
+ due:{kind:"warn", title:"Hold the evidence.",
+      text:"The test-purchase goods, the cash memo and the dated photographs are what an injunction rests on. Keep them sealed, and out of the notice."},
+ docs:[["Trade mark and copyright record",1],["Investigation or test purchase report",1],["Photographs or listing captures",1],["Internal approval",0]],
+ files:[["IP Rights Record.pdf","Read · 3 marks",1],["Investigation Report.pdf","Read · 2 visits",1],["Photo schedule.pdf","Read · 18 images",1]],
+ found:[["Noticee","Gill Tyre Udyog, sole proprietor"],["Where","Ludhiana – 141003"],["Marks","CEAT word · CEAT device, Class 12"],["Copyright","A-85470/2011"],["Test purchase","14.08.2026 · ₹6,800"],["Dealer record","Never authorised"]],
+ nfound:17,
+ fields:[
+  ["chk","Rights asserted","",["Registered trade marks","Copyright in the label artwork","Passing off","Trade dress"],1],
+  ["sel","Time to cease","",["48 hours","7 days","Immediately"],1],
+  ["sel","Time to account and deliver up","",["7 days","15 days"],1],
+  ["txt","Damages demanded","leave blank to drop the demand","₹10,00,000",0],
+  ["sel","Jurisdiction","",["Mumbai","Ludhiana","Leave out"],1],
+  ["sel","Served by","",["Speed post and email","Registered post A.D.","Courier"],1],
+  ["sel","Signed by","",["Shalini Deshmukh · GM – Legal","Meena Marar · GM – Legal"],1],
+  ["txt","Date on the notice","","08.09.2026",0]],
+ rare:["Reference number and enclosures","Recall from the trade","Report to the authorities"],
+ rn:"Statute sections are left for counsel to add.",
+ paper:{sub:"Cease and desist — infringement of the registered trade marks of CEAT Limited and passing off",
+  ps:["4. The said acts are without the Company's licence, consent or authority and amount to infringement of the Company's rights and to passing off, and are calculated to deceive members of the trade and the public into believing that your goods or business originate from or are approved by the Company.",
+      "9. You are called upon, within 48 (forty-eight) hours of receipt of this notice, to cease and desist forthwith and permanently from manufacturing, branding, advertising, offering for sale, selling, stocking or otherwise dealing in any goods bearing the Said Trade Marks."]}},
+
+{k:"other", n:"Other notice", tier:"free",
+ blurb:"Anything the nine types do not cover. Marked for full legal review.",
+ due:{kind:"switch", title:"This looks like a termination.",
+      text:"The Termination type carries its own wording and checklist. Switch unless there is a reason not to.", act:"Switch to Termination", to:"termination"},
+ docs:[["The agreement",1],["Correspondence",0],["Inspection or audit report",1]],
+ files:[["Canteen Services Agreement.docx","Read · 12 clauses",1],["Inspection note.pdf","Read · 1 visit",1]],
+ found:[["Noticee","Pradhanya, service provider"],["Agreement","Canteen Services"],["Clause","8 — hygiene and cleanliness"],["Findings","Inspection of 06.12.2026"]],
+ nfound:8,
+ fields:[
+  ["txt","What this notice is called","used in the subject line","Termination notice",0],
+  ["area","What the Company requires","one per line","Vacate the premises and hand over possession\nSettle all outstanding dues\nReturn all CEAT property and access cards",0],
+  ["sel","By when","",["7 days","15 days","30 days","Immediately on receipt"],1],
+  ["sel","If they do not","",["Civil proceedings for recovery and damages","Civil and criminal proceedings","Terminate and proceed as advised"],1],
+  ["sel","Jurisdiction","",["Mumbai","Leave out"],1],
+  ["sel","Served by","",["Speed post","Speed post and email","By hand"],1],
+  ["sel","Signed by","",["Meena Marar · GM – Legal","Sameer Khan · Sr Manager – Legal"],1],
+  ["txt","Date on the notice","","08.12.2026",0]],
+ rare:["Reference number and enclosures"],
+ rn:"Free-form wording: the whole notice needs legal review.",
+ dis:[{f:"Notice type", said:[["You chose","Other notice"],["The papers","Read as a termination of the Canteen Services Agreement"]],
+   opts:["Switch to Termination","Keep it as Other notice"], use:0,
+   why:"Termination carries its own wording and checklist."}],
+ paper:{sub:"Notice of termination of the Canteen Services Agreement",
+  ps:["2. During the course of the engagement, the Company observed deficiencies in the services provided by you, particularly in the maintenance of cleanliness, hygiene and sanitation at the premises, as recorded in the inspection of 06.12.2026.",
+      "3. Clause 8 of the Agreement requires the Service Provider to maintain appropriate standards of hygiene and cleanliness while providing the canteen services."]}}
+];
+
+var TIER = {ok:"CEAT wording", rev:"For legal review", free:"Free form"};
+var cur = 1, tab = "draft";
+
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function pd(s){var m=/(\d{2})\.(\d{2})\.(\d{4})/.exec(s||"");return m?new Date(+m[3],+m[2]-1,+m[1]):null}
+function noticeDate(t){return t.fields[t.fields.length-1][3]}
+function val(t,label){for(var i=0;i<t.fields.length;i++){var f=t.fields[i];if(f[1]===label)return f[0]==="sel"?f[3][0]:f[3]}return ""}
+function noticee(t){for(var i=0;i<t.found.length;i++){if(t.found[i][0]==="Noticee")return t.found[i][1]}return ""}
+
+function tone(t){
+  var d=t.due; if(d.badge) return d.badge[1];
+  var a=pd(noticeDate(t)), b=pd(d.date); if(!a||!b) return "cool";
+  var n=Math.round((b-a)/864e5); return n<=3?"hot":n<=10?"warm":"cool";
+}
+function badge(t){
+  var d=t.due; if(d.kind!=="date") return "";
+  if(d.badge) return '<span class="badge '+d.badge[1]+'">'+esc(d.badge[0])+'</span>';
+  var a=pd(noticeDate(t)), b=pd(d.date); if(!a||!b) return "";
+  var n=Math.round((b-a)/864e5), c=tone(t);
+  return '<span class="badge '+c+'">'+(n<0?Math.abs(n)+" days late":n+(n===1?" day":" days")+" to spare")+'</span>';
+}
+
+function dueHTML(t){
+  var d=t.due;
+  if(d.kind==="date")
+    return '<div class="due '+({hot:"",warm:"soon",cool:"calm"})[tone(t)]+'"><div class="when"><small>'+esc(d.label)+'</small><strong>'+esc(d.date)+'</strong>'+badge(t)+
+      '</div><div class="why"><b>'+esc(d.title)+'</b> '+esc(d.text)+'</div></div>';
+  return '<div class="due '+d.kind+'"><div class="why"><b>'+esc(d.title)+'</b> '+esc(d.text)+
+    (d.act?'<br><button class="act" type="button" data-to="'+d.to+'">'+esc(d.act)+'</button>':'')+'</div></div>';
+}
+
+function tagHTML(n){return n===1?'<span class="tag std">standard</span>':n===2?'<span class="tag got">from the papers</span>':""}
+
+function fieldHTML(f,i){
+  var kind=f[0],lab=f[1],hint=f[2],v=f[3],tg=f[4],id="f"+cur+"_"+i;
+  var head=esc(lab)+tagHTML(tg), under=hint?'<div class="under">'+esc(hint)+'</div>':'';
+  if(kind==="chk"){
+    var c=v.map(function(x,j){return '<label><input type="checkbox" checked>'+esc(x)+'</label>'}).join("");
+    return '<div class="field" role="group" aria-label="'+esc(lab)+'"><div class="lab">'+head+'</div><div class="checks">'+c+'</div>'+under+'</div>';
+  }
+  var lbl='<label for="'+id+'">'+head+'</label>';
+  if(kind==="sel") return '<div class="field">'+lbl+'<select class="ctl" id="'+id+'">'+v.map(function(x){return '<option>'+esc(x)+'</option>'}).join("")+'</select>'+under+'</div>';
+  if(kind==="area") return '<div class="field">'+lbl+'<textarea class="ctl" id="'+id+'" rows="3">'+esc(v)+'</textarea>'+under+'</div>';
+  return '<div class="field">'+lbl+'<input class="ctl" id="'+id+'" type="text" value="'+esc(v)+'">'+under+'</div>';
+}
+
+function renderRail(){
+  ["ok","rev","free"].forEach(function(g){document.getElementById("g-"+g).innerHTML=""});
+  T.forEach(function(t,i){
+    var b=document.createElement("button");
+    b.type="button"; b.className="t"; b.textContent=t.n;
+    b.setAttribute("aria-current", i===cur?"true":"false");
+    b.onclick=function(){cur=i; render()};
+    document.getElementById("g-"+t.tier).appendChild(b);
+  });
+}
+
+function renderWork(){
+  var t=T[cur], fs=t.fields, body="";
+  var small=function(f){return f&&(f[0]==="sel"||f[0]==="txt")};
+  for(var i=0;i<fs.length;i++){
+    if(small(fs[i])&&small(fs[i+1])){body+='<div class="two">'+fieldHTML(fs[i],i)+fieldHTML(fs[i+1],i+1)+'</div>';i++}
+    else body+=fieldHTML(fs[i],i);
+  }
+  var have=t.docs.filter(function(d){return d[1]===1}).length, want=t.docs.filter(function(d){return d[1]!==2}).length;
+  var need=t.docs.map(function(d){
+    return d[1]===1?'<li class="have"><i>✓</i>'+esc(d[0])+'</li>'
+         : d[1]===2?'<li class="skip"><i>–</i>'+esc(d[0])+' · not needed here</li>'
+         : '<li class="miss"><i>○</i>'+esc(d[0])+'</li>';
+  }).join("");
+  var files=t.files.map(function(f){
+    return '<li><span class="nm">'+esc(f[0])+'</span><span class="st">'+esc(f[1])+'</span>'+
+      '<label>Annex<input class="tog" type="checkbox"'+(f[2]?' checked':'')+' aria-label="Annex '+esc(f[0])+'"></label></li>';
+  }).join("");
+  var found=t.found.map(function(p){return '<div><dt>'+esc(p[0])+'</dt><dd>'+esc(p[1])+'</dd></div>'}).join("");
+  var rare=t.rare.map(function(r){return '<li>'+esc(r)+'</li>'}).join("");
+
+  document.getElementById("work").innerHTML=
+    '<div class="typehead"><h2>'+esc(t.n)+'</h2><span class="tier '+t.tier+'">'+TIER[t.tier]+'</span><p>'+esc(t.blurb)+'</p></div>'+
+    dueHTML(t)+
+    '<div class="note"><b>A deadline line on every type.</b> Worked out from the papers, with the days to spare. Today these checks sit among the review notes after drafting; here they lead, because they decide whether the notice is worth sending.</div>'+
+
+    '<section class="step"><div class="step-h"><span class="n">1</span><h3>Attach the papers</h3><span class="meta">'+have+' of '+want+' documents</span></div>'+
+      '<ul class="need" aria-label="Documents for this notice">'+need+'</ul>'+
+      '<div class="drop"><span><b>Drop the papers here.</b> They are read together as they arrive.</span><button class="btn2" type="button">Choose files</button></div>'+
+      '<ul class="files">'+files+'</ul>'+
+      '<div class="note"><b>Documents ticked off as they arrive.</b> Today the box names the usual documents in one line. Here each one shows whether it is attached, so a missing agreement is seen before drafting. The annex switch decides which files go in the enclosures list: a file read for its facts is not automatically an exhibit.</div>'+
+    '</section>'+
+
+    '<section class="step"><div class="step-h"><span class="n">2</span><h3>Read from the papers</h3><span class="meta">'+t.nfound+' fields</span></div>'+
+      '<div class="read"><dl>'+found+'</dl><button class="link" type="button">Show all '+t.nfound+' and correct</button></div>'+
+      '<div class="note"><b>Read before asking.</b> Reading starts on upload. Everything here came from the attachments, so nothing that sits in a document is typed again.</div>'+
+    '</section>'+
+
+    '<section class="step"><div class="step-h"><span class="n">3</span><h3>Still to decide</h3><span class="meta">'+fs.length+' answers</span></div>'+
+      body+
+      '<div class="note"><b>Filled in, and marked.</b> CEAT’s usual terms carry a brass “standard” tag; answers taken from the papers carry a green one, so an agreement’s own period is seen to win over the template’s. Picking from a list also stops one-word answers reaching the notice.</div>'+
+      '<details class="more"><summary>Rarely needed<span>'+t.rare.length+'</span></summary><ul>'+rare+'</ul></details>'+
+      '<div class="note"><b>Folded away, not removed.</b> Fields few notices use stay one click from the main column.</div>'+
+      '<div class="field" style="margin-top:14px"><label for="any'+cur+'">Anything else to take into account<span class="hint">optional</span></label>'+
+      '<textarea class="ctl" id="any'+cur+'" rows="2" placeholder="Background, or anything the papers do not show."></textarea></div>'+
+      '<div class="note"><b>One free box, at the end.</b> Today the instructions box sits above the questions and competes with them.</div>'+
+    '</section>'+
+
+    ((t.dis||[]).length?'<button class="link settle" type="button" data-open="dis">'+t.dis.length+((t.dis.length===1)?' disagreement':' disagreements')+' to settle before drafting</button>':'')+
+    '<button class="go" type="button">Draft the notice</button>'+
+    '<p class="go-note">Reads the papers and your answers together. A missing answer is marked in the draft; only a check that would make the notice wrong in law stops it, and it says why.</p>'+
+    '<div class="note"><b>One button.</b> Today “Read the documents and fill in the questions” and “Analyse everything and draft the notice” are two steps. Reading now happens on upload.</div>';
+}
+
+function paperHTML(t){
+  var p=t.paper, mode=val(t,"Served by").toUpperCase();
+  var h='<div class="paper"><div class="lh"><b>CEAT Limited</b>'+
+    '<span>RPG House, 463 Dr. Annie Besant Road, Worli, Mumbai – 400030, India</span>'+
+    '<span>Tel: +91 22 24930621 | CIN: L25100MH1958PLC011041 | www.ceat.com</span></div>'+
+    '<div class="pmeta"><span>Date: '+esc(noticeDate(t))+'</span><span class="mode">'+esc(mode?"BY "+mode:"")+'</span></div>'+
+    '<div class="body"><p class="sub"><strong>Sub: '+esc(p.sub)+'</strong></p>';
+  p.ps.forEach(function(x){h+='<p>'+esc(x)+'</p>'});
+  if(p.tab){
+    var tb=p.tab, last=tb.head.length-1;
+    h+='<table class="ptab"><thead><tr>'+tb.head.map(function(c,ci){return '<th'+(ci>0&&ci===last?' class="r"':'')+'>'+esc(c)+'</th>'}).join("")+'</tr></thead><tbody>';
+    tb.rows.forEach(function(r){h+='<tr>'+r.map(function(c,ci){return '<td'+(ci===last&&/\d/.test(c)?' class="r"':'')+'>'+esc(c)+'</td>'}).join("")+'</tr>'});
+    h+='</tbody>';
+    if(tb.total){
+      var tot=[].concat(tb.total);
+      h+='<tfoot><tr><th colspan="'+(tb.head.length-tot.length)+'">Total</th>'+tot.map(function(c){return '<th class="r">'+esc(c)+'</th>'}).join("")+'</tr></tfoot>';
+    }
+    h+='</table>';
+  }
+  if(p.after) p.after.forEach(function(x){h+='<p>'+esc(x)+'</p>'});
+  h+='</div><div class="pfoot"><span>CEAT Limited — '+esc(p.sub)+'</span><span>Page 1 of 2</span></div></div>';
+  return h;
+}
+
+function disHTML(t){
+  var d=t.dis||[];
+  if(!d.length) return '<div class="pane"><div class="row"><span class="ic ok">✓</span><span>No disagreements<small>The papers, your answers and the template agree on everything checked.</small></span></div></div>'+disNote;
+  return '<div class="pane dis">'+d.map(function(x,i){
+    return '<div class="drow"><div class="dh">'+esc(x.f)+'</div><div class="said">'+
+      x.said.map(function(s){return '<div class="src"><small>'+esc(s[0])+'</small>'+esc(s[1])+'</div>'}).join("")+'</div>'+
+      '<div class="opts" role="radiogroup" aria-label="'+esc(x.f)+'">'+x.opts.map(function(o,j){
+        return '<label><input type="radio" name="d'+cur+'_'+i+'"'+(j===x.use?' checked':'')+'>'+esc(o)+'</label>'}).join("")+'</div>'+
+      (x.why?'<p class="dwhy">'+esc(x.why)+'</p>':'')+'</div>';
+  }).join("")+'</div>'+disNote;
+}
+var disNote='<div class="note"><b>Disagreements, side by side.</b> Where the papers, your answers and the template say different things, both show with their source and you pick. Nothing is settled silently: the template’s 10 days winning over an agreement’s 15, and another dealer’s facts carried into a notice, were both silent picks.</div>';
+
+function notesList(t){
+  var d=t.due, n=[];
+  n.push(["warn",d.kind==="date"?d.label+" "+d.date:d.title.replace(/[.,]$/,""), d.kind==="date"?d.title.replace(/\.$/,""):""]);
+  n.push(t.tier==="ok"?["ok","CEAT's approved wording","Only the facts were filled in."]
+       : t.tier==="rev"?["info","No CEAT sample for this type yet","The wording follows the reference file; legal to review before it goes."]
+       : ["info","Free-form notice","The whole notice needs legal review."]);
+  n.push(["ok",t.rn,""]);
+  return n;
+}
+
+function checksList(t){
+  var miss=t.docs.filter(function(d){return d[1]===0}).map(function(d){return d[0]});
+  return [
+    ["ok","Party and address read from the papers",noticee(t)],
+    t.due.kind==="date"?["ok","Deadline met",t.due.label+" "+t.due.date]:["ok","Watch point shown",t.due.title.replace(/[.,]$/,"")],
+    ["ok","Figures match the papers",""],
+    ["ok","Mode of service set",val(t,"Served by")],
+    ["ok","Signatory from the authorised list",val(t,"Signed by")],
+    miss.length?["warn",miss.length+(miss.length===1?" document":" documents")+" not attached",miss.join(" · ")]:["ok","Every document attached",""]
+  ];
+}
+
+function rows(list){
+  return '<div class="pane">'+list.map(function(r){
+    var ic=r[0]==="ok"?"✓":r[0]==="warn"?"!":"i";
+    return '<div class="row"><span class="ic '+r[0]+'">'+ic+'</span><span>'+esc(r[1])+(r[2]?'<small>'+esc(r[2])+'</small>':'')+'</span></div>';
+  }).join("")+'</div>';
+}
+
+function renderPreview(){
+  var t=T[cur], v=document.getElementById("pview");
+  var nl=notesList(t), cl=checksList(t), pass=cl.filter(function(r){return r[0]==="ok"}).length;
+  document.getElementById("c-notes").textContent=nl.length;
+  var nd=(t.dis||[]).length, cd=document.getElementById("c-dis"); cd.textContent=nd; cd.className="ct"+(nd?" alert":"");
+  document.getElementById("c-checks").textContent=pass+"/"+cl.length;
+  document.querySelectorAll(".tabs button").forEach(function(b){b.setAttribute("aria-selected",b.dataset.tab===tab?"true":"false")});
+  if(tab==="draft"){v.innerHTML=paperHTML(t);var bd=v.querySelector(".body");if(bd.scrollHeight>bd.clientHeight+2)bd.classList.add("cut")}
+  else if(tab==="dis") v.innerHTML=disHTML(t);
+  else if(tab==="notes") v.innerHTML=rows(nl);
+  else if(tab==="checks") v.innerHTML=rows(cl);
+  else v.innerHTML='<div class="pane"><div class="row"><span class="ic info">i</span><span>'+esc(t.n)+' to '+esc(noticee(t))+
+    '<small>Draft · '+esc(noticeDate(t))+'</small></span><button class="btn2" type="button">Start from this</button></div>'+
+    '<div class="row"><span class="ic info">i</span><span>Earlier notices to the same party appear here<small>Start from one to carry its facts and answers across.</small></span></div></div>';
+}
+
+function render(){renderRail();renderWork();renderPreview()}
+
+document.getElementById("work").addEventListener("click",function(e){
+  var o=e.target.closest("button[data-open]"); if(o){tab=o.dataset.open;renderPreview();return}
+  var b=e.target.closest("button[data-to]"); if(!b) return;
+  for(var i=0;i<T.length;i++) if(T[i].k===b.dataset.to){cur=i;break}
+  render();
+});
+document.querySelectorAll(".tabs button").forEach(function(b){b.onclick=function(){tab=b.dataset.tab;renderPreview()}});
+document.getElementById("nb").onclick=function(){
+  var on=this.getAttribute("aria-pressed")==="true";
+  this.setAttribute("aria-pressed",String(!on)); document.body.classList.toggle("notes",!on);
+};
+render();
+</script>
+</body>
+</html>
