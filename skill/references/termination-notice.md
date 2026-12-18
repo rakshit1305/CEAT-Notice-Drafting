@@ -80,6 +80,8 @@ Sir/Madam,
 6. This termination is without prejudice to the Company's rights and remedies, all of
    which are expressly reserved, including for recovery of dues and losses.
 
+Yours faithfully,
+
 {{SIGNATORY_BLOCK}}
 ```
 

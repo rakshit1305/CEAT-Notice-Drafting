@@ -198,7 +198,9 @@ _KIND_RULES = {
         "the consumer's allegations.\n"
         "- paras: one row per numbered paragraph of the incoming notice (n = its number). stance and "
         "text only where the user or CEAT's records answer that paragraph — leave them empty "
-        "otherwise; never write CEAT's answer from your own view of the facts.\n"
+        "otherwise; never write CEAT's answer from your own view of the facts. Never refer in text "
+        "to this form or its tables (\"the demands table\", \"addressed separately\"): the reply "
+        "has no such table, and the demands are answered from the demands rows.\n"
         "- demands: one row per separate demand in the incoming notice (replace or refund, "
         "compensation, costs of the notice, …), each with its amount as stated."),
     "breach": (
@@ -277,6 +279,10 @@ _KIND_RULES = {
         "- This is a free-form notice. gen_title is what the notice is called; gen_subject is its "
         "subject line; gen_facts is the narrative; gen_demand is what CEAT requires, one item per "
         "line; gen_deadline is the period or date; gen_consequences is what CEAT will do otherwise.\n"
+        "- When gen_demand asks for specific items to be returned or handed over (equipment, "
+        "machines, signage, stock), name each item with every identifier given for it — asset "
+        "code, serial number, quantity and value — exactly as in the documents. Never shorten "
+        "them to the item names: the codes and serials are what settle which machine is meant.\n"
         "- Keep the facts in gen_facts. Do not move figures into any other field and do not compute "
         "anything — nothing in this type is checked against a template, so an invented figure would "
         "go out unchallenged.\n"
@@ -1179,11 +1185,15 @@ def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found
         m = K.fm_map(docs, cl)
         for role, key in (("definition", "fm_def_clause"), ("notice", "fm_notice_clause"),
                           ("relief", "fm_relief_clause"), ("mitigate", "fm_mitigate_clause"),
-                          ("continue", "fm_continue_clause")):
+                          ("continue", "fm_continue_clause"), ("payment", "fm_payment_clause"),
+                          ("end_notice", "fm_end_clause")):
             put(key, m.get(role), f"read from Clause {m.get(role)} of the attached agreement")
         if m.get("notice_days"):
             put("fm_notice_days", str(m["notice_days"]),
                 f"Clause {m.get('notice')}: notice within {m['notice_days']} days of the event")
+        if m.get("end_days"):
+            put("fm_end_days", str(m["end_days"]),
+                f"Clause {m.get('end_notice')}: notice within {m['end_days']} days of the event ending")
     if kind in STOCK_KINDS:
         tc = K.title_clause(docs)
         if tc:

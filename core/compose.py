@@ -269,6 +269,33 @@ def slips(t: str, table: bool = False) -> str:
     return t
 
 
+_SMALL_WORDS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the",
+                "to", "with", "under", "upon", "between"}
+
+
+def title_case(t: str) -> str:
+    """'carrying and forwarding agent agreement' -> 'Carrying and Forwarding
+    Agent Agreement'. str.title() gave "Carrying And Forwarding", and turned
+    "C&F" into "C&F" but "LLP" into "Llp"; words already in capitals stay so."""
+    words = str(t or "").split(" ")
+    # A title typed in capitals throughout is shouting, not a run of acronyms.
+    shouting = sum(1 for w in words if len(w) > 3 and w.isupper()) >= 2
+    out = []
+    for i, w in enumerate(words):
+        if not w:
+            out.append(w)
+            continue
+        if shouting and w.isupper() and "&" not in w and (len(w) > 3 or w.lower() in _SMALL_WORDS):
+            w = w.lower()
+        if any(c.isupper() for c in w[1:]) or (w.isupper() and len(w) > 1):
+            out.append(w)                         # LLP, C&F, McX: as written
+        elif i > 0 and w.lower() in _SMALL_WORDS:
+            out.append(w.lower())
+        else:
+            out.append(w[0].upper() + w[1:].lower())
+    return " ".join(out)
+
+
 def contract_text(t: str) -> str:
     """House treatment for the free text in the contract notices."""
     return house_dates(money_full(house_self(house_you(t)[0])))
@@ -1290,7 +1317,14 @@ def fit_affected(raw, case, clause_ref: str = "") -> str:
         return ""
     lead = "As a direct consequence, the Company is prevented or delayed from performing"
     t = re.sub(r"^the Company's\b", "its", t)      # not "performing the Company's obligation"
-    if multi_sentence(t):          # only genuinely separate sentences stand alone
+    # "Its December delivery obligation of 2,400 tyres is affected" is a sentence
+    # with its own verb: after "performing" it read "performing its … obligation
+    # of 2,400 tyres is affected". It stands on its own, like a second sentence.
+    own_verb = re.match(r"(?i)^(?:(?!\b(?:which|that|who|whose)\b)(?:[^,;]|(?<=\d),(?=\d))){0,140}?"
+                        r"\b(?:is|are|was|were|"
+                        r"has\s+been|have\s+been|stands?|remains?)\s+(?:\w+ly\s+)?(?:affected|prevented|"
+                        r"delayed|suspended|disrupted|impacted|halted|stopped)\b", t)
+    if multi_sentence(t) or own_verb:          # only genuinely separate sentences stand alone
         return (f"{lead} its obligations under the Agreement" + (f" at Clause {clause_ref}" if clause_ref else "")
                 + ". " + end_stop(cap_first(t)))
     return f"{lead} {lower_first(t)}."
@@ -1337,8 +1371,19 @@ def fit_relief(raw, case, clause_txt: str) -> tuple[str, list[str]]:
 _WD_OPEN = re.compile(r"^(?:(?:and|or)\s+)?(?:(?:upon|on|after|with\s+effect\s+from)\s+(?:the\s+)?"
                       r"(?:said\s+)?(?:termination|expiry)(?:\s+of\s+(?:the|this)\s+agreement)?\s*,?\s*)?",
                       re.I)
-_WD_SUBJ = re.compile(r"^(?:(?:you|the\s+dealer|dealer|the\s+distributor|distributor)\s+)?"
-                      r"(?:shall|must|will)\s+", re.I)
+_WD_SUBJ = re.compile(r"^(?:(?:you|it|they|the\s+(?:dealer|distributor|agent|c\s*&\s*f\s+agent|carrying\s+and\s+"
+                      r"forwarding\s+agent|noticee|stockist|transporter|consignee|franchisee)|dealer|distributor|"
+                      r"agent)\s+)?(?:shall|must|will)\s+", re.I)
+# "Clause 18.1(a): You shall hand over …" — the label kept the subject from
+# being taken off, and the notice read "you are called upon to: you shall hand
+# over". The label is set aside, the item fitted, and the label put back.
+_WD_LABEL = re.compile(r"^\s*(?:clauses?|cl\.?)\s+[\d.]+(?:\s*\([a-z0-9]+\))*"
+                       r"(?:\s*(?:and|,)\s*[\d.]+(?:\s*\([a-z0-9]+\))*)*\s*[:\-\u2013\u2014]\s+", re.I)
+# "all goods of the Company then lying with it / with the Agent": the holder is
+# the one addressed.
+_WD_HOLDER = re.compile(r"(?i)\b(lying|remaining|held|kept|stored)\s+(with|by)\s+(?:it|him|them|the\s+(?:agent|dealer|"
+                        r"distributor|noticee|stockist|transporter|consignee|c\s*&\s*f\s+agent|carrying\s+and\s+"
+                        r"forwarding\s+agent))\b")
 # Not something the other party is called upon to do: a right of the Company,
 # or a thing that simply happens ("your access … shall stand revoked").
 _WD_EFFECT = re.compile(r"^(?:the\s+)?company\b|\bshall\s+stand\s+(?:revoked|terminated|withdrawn|"
@@ -1350,13 +1395,19 @@ def _wind_item(item: str) -> tuple[str, bool]:
     whether it is an effect of termination rather than an obligation. The
     agreement's own wording ("Upon termination, the Dealer shall …", "and the
     Dealer's access …", "shall not hold himself out …") did not fit the lead."""
-    t = _WD_OPEN.sub("", item.strip())
+    lab = _WD_LABEL.match(item)
+    label = lab.group(0).strip() + " " if lab else ""
+    t = item[lab.end():] if lab else item
+    t = _WD_OPEN.sub("", t.strip())
     t = re.sub(r"(?i)^(?:the\s+)?dealer[’']s\b", "your", t)
     if _WD_EFFECT.search(t) and not _WD_SUBJ.match(t):
-        return re.sub(r"(?i)^company\b", "the Company", t), True
+        return label + re.sub(r"(?i)^company\b", "the Company", t), True
     t = _WD_SUBJ.sub("", t)
+    t = re.sub(r"(?i)^to\s+", "", t)
     t = re.sub(r"(?i)\bhimself/herself\b|\b(?:him|her|it)self\b|\bthemselves\b", "yourself", t)
-    return t, False
+    t = _WD_HOLDER.sub(lambda m: f"{m.group(1)} {m.group(2)} you", t)
+    t = re.sub(r"(?i)\bat\s+(?:its|his|their)\s+own\s+(cost|costs|expense|risk)\b", r"at your own \1", t)
+    return label + t, False
 
 
 def effects_para(effects: list[str], event: str = "termination") -> str:
@@ -1665,24 +1716,97 @@ _THIRD = re.compile(r"(?i:\bthe\s+(dealer|distributor|noticee|dealership concern
 _THIRD_POSS = re.compile(r"\bthe\s+(Dealer|Distributor|Noticee|Transporter|Agent)['\u2019]s\b", re.I)
 
 
+# After "from / to / by / with …" the swapped "you" is an object: "the money
+# outstanding from the dealer is nil" is not "from you are nil".
+_YOU_OBJECT = re.compile(r"(?i)\b(?:from|to|by|with|of|for|against|upon|on|towards|than|between|about|"
+                         r"under|unto|beside|before|after|due\s+from)\s+$")
+_YOU_IRREG = {"was": "were", "has": "have", "is": "are", "does": "do", "wasn't": "weren't",
+              "hasn't": "haven't", "isn't": "aren't", "doesn't": "don't"}
+# Third-person verbs an internal note uses of the dealer ("the Dealer holds the
+# equipment as a bailee"): after "you" they take the plain form.
+_YOU_VERBS = ("holds keeps remains agrees undertakes owes continues retains fails refuses claims states "
+              "says needs requires uses sells stocks operates carries possesses maintains acknowledges "
+              "admits denies contends alleges wants seeks replies receives acts deals runs trades conducts "
+              "manages owns occupies controls purchases buys supplies sends informs promises intends "
+              "insists delays defaults neglects ignores avoids displays represents describes holds "
+              "continues stands lies knows understands accepts disputes").split()
+_PERSON_ELSE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Shri|Smt|Sri|Dr|Kumari)\.?\s+[A-Z]|"
+                          r"(?i:\bthe\s+(?:manager|owner|proprietor|partner|director|son|"
+                          r"daughter|brother|wife|husband|father|employee|staff|salesman|accountant|driver|"
+                          r"investigator|officer|engineer|executive|representative|agent'?s\s+\w+)\b)")
+
+
+def _you_base(verb: str) -> str:
+    v = verb.lower()
+    if v in _YOU_IRREG:
+        out = _YOU_IRREG[v]
+    elif v.endswith("ies"):
+        out = v[:-3] + "y"
+    elif v.endswith(("sses", "shes", "ches", "xes")):
+        out = v[:-2]
+    else:
+        out = v[:-1]
+    return out[0].upper() + out[1:] if verb[0].isupper() else out
+
+
+def _you_agree(t: str) -> str:
+    """Verb agreement after "you" — only where "you" is the subject."""
+    verbs = "|".join(sorted(set(list(_YOU_IRREG) + _YOU_VERBS), key=len, reverse=True))
+
+    def fix(m):
+        if _YOU_OBJECT.search(t[:m.start()]):
+            return m.group(0)
+        return m.group(1) + " " + _you_base(m.group(2))
+    return re.sub(r"\b([Yy]ou)\s+(" + verbs.replace("'", "['\u2019]") + r")\b", fix, t, flags=re.I)
+
+
+def _carry_pronouns(sent: str) -> str:
+    """In a sentence whose subject became "you", the "he"/"his" that pointed
+    back to it does too: "You replied … that he would attend" read as if
+    somebody else would. Not when the sentence names another person."""
+    if _PERSON_ELSE.search(sent):
+        return sent
+    out = re.sub(r"\b(?:he|she)\b", "you", sent)
+    out = re.sub(r"\b(?:He|She)\b", "You", out)
+    out = re.sub(r"(?i)\b(?:himself|herself)\b", "yourself", out)
+    out = re.sub(r"\bhis\b", "your", out)
+    out = re.sub(r"\bHis\b", "Your", out)
+    out = re.sub(r"\bhim\b", "you", out)
+    # "her" before a noun is possessive, otherwise an object
+    out = re.sub(r"\bher\b(?=\s+[a-z])", "your", out)
+    out = re.sub(r"\bher\b", "you", out)
+    return out
+
+
 def house_you(t: str) -> tuple[str, bool]:
     """The notice addresses the other side as "you". An answer copied from an
     internal note says "the Dealer was required…", which reads as if the notice
-    were about somebody else."""
-    out = _THIRD_POSS.sub("your", t)
-    out = _THIRD.sub("you", out)
-    if out == t:
+    were about somebody else.
+
+    Round three: verbs agree only where "you" is the subject ("the money
+    outstanding from you is nil", not "are nil"); "You holds" became "You hold";
+    and "the dealer replied that he would attend" no longer leaves the "he"."""
+    t = str(t or "")
+    parts = re.split(r"((?<=[.!?])\s+(?=[A-Z(\u201c\"])|\n)", t)
+    changed = False
+    out_parts = []
+    for p in parts:
+        if not p or re.fullmatch(r"\s+|\n", p):
+            out_parts.append(p)
+            continue
+        q = _THIRD_POSS.sub("your", p)
+        q = _THIRD.sub("you", q)
+        if q != p:
+            changed = True
+            q = _carry_pronouns(q)
+            q = _you_agree(q)
+            q = re.sub(r"^(\s*)you(r?)\b", lambda m: m.group(1) + "You" + m.group(2), q)
+            q = re.sub(r"\b(you\b[^.;]{0,160}?)\bat (?:its|his|her) own (cost|costs|expense|risk)\b",
+                       r"\1at your own \2", q, flags=re.I)
+        out_parts.append(q)
+    if not changed:
         return t, False
-    # verb agreement after the swap
-    for a, b in ((r"\byou was\b", "you were"), (r"\byou has\b", "you have"),
-                 (r"\byou is\b", "you are"), (r"\byou does\b", "you do"),
-                 (r"\byou wasn't\b", "you weren't"), (r"\bYou was\b", "You were"),
-                 (r"\bYou has\b", "You have"), (r"\bYou is\b", "You are")):
-        out = re.sub(a, b, out)
-    out = re.sub(r"(^|[.!?]\s+)you\b", lambda m: m.group(1) + "You", out)
-    out = re.sub(r"\b(you\b[^.;]{0,160}?)\bat its own (cost|costs|expense|risk)\b", r"\1at your own \2", out,
-                 flags=re.I)
-    return out, True
+    return "".join(out_parts), True
 
 
 def polish(t: str, sentence: bool = True) -> str:

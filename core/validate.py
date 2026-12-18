@@ -597,6 +597,24 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
                               "the proprietor (the individual) — a proprietorship is not a separate legal "
                               "person, and a notice to the firm alone can be challenged.")
 
+    # A person addressed without "Mr." / "Ms.": the honorific is taken from the
+    # case's own text when it gives one, and never guessed from the name.
+    if kind != "consumer":
+        people = [str(case.get("attn_name") or "").strip()]
+        if str(case.get("noticee_type") or "").startswith("Individual"):
+            people.append(str(case.get("noticee_name") or "").strip())
+        people += [str(d.get("name") or "").strip() for d in (case.get("directors") or [])
+                   if isinstance(d, dict)]
+        # a role ("The Proprietor", "Authorised Signatory") is not a name
+        role = re.compile(r"(?i)^(?:the\s+)?(?:proprietor|partner|director|manager|owner|authori[sz]ed\s+"
+                          r"(?:signatory|representative)|managing\s+director|ceo|md|accounts?|purchase|"
+                          r"operations|legal)\b")
+        bare = [p for p in people if p and not DRAFT._HONORIFIC.match(DRAFT.person_name(p, case))
+                and not DRAFT._FIRMISH.search(p) and not role.match(p)]
+        if bare:
+            add_flag("warn", "No Mr. / Ms. / Mrs. before " + ", ".join(f"“{p}”" for p in bare[:4])
+                     + ". Add it to the name: the notice does not guess it from the name.")
+
     _postal_address_check(kind, case, r)
     _answer_sense_check(kind, case, r, add_flag)
 
@@ -1082,6 +1100,20 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
             add_flag("crit" if n.startswith(("Template drift", "LATE:")) else "warn", n)
         for l in C.lint(text):
             add_flag("warn", "Read-through: " + l)
+        # Visible on the page, and not for the lawyer to weigh: a quotation with
+        # nothing in it (breach para 12, "which provides that “”"), and a pointer
+        # to a table the notice does not have (the consumer reply's "demands table").
+        if re.search(r"\u201c\s*\u201d|\u2018\s*\u2019|\"\s*\"", text):
+            add_flag("crit", "Read-through: the notice has empty quotation marks (“”) — a quotation that "
+                             "did not fill. Give the words of the provision, or remove the quotation.")
+        has_table = any(b.kind == "table" or (b.kind == "ol" and any(
+            isinstance(i, tuple) and isinstance(i[1], dict) and i[1].get("rows") for i in b.items))
+            for b in blocks)
+        tref = re.search(r"(?i)\b(?:demands?|the|said)\s+table\b|\btable\s+(?:below|above|annexed)\b|"
+                         r"\bschedule\s+(?:below|above|annexed|hereto)\b", text)
+        if tref and not has_table:
+            add_flag("crit", f"Read-through: the notice refers to “{tref.group(0)}”, but it has no table "
+                             "or schedule. Remove the reference or add the table.")
         if re.search(r"\b(?:for|of|refund of|reimbursement of|compensation of|pay)\s+\d{4,}\b(?!\s*(?:km|kms|kilomet))",
                      text, re.I):
             add_flag("info", "Some amounts appear without ‘Rs.’/‘INR’ or Indian grouping (e.g. “32000”). "

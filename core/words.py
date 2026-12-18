@@ -231,6 +231,40 @@ def iso(value) -> str:
     return d.isoformat() if d else ""
 
 
+_DATE_TOKEN = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|"
+                         r"\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4})\b")
+_WINDOW_GLUE = re.compile(r"(?i)^\s*(?:[\u2013\u2014-]+|to|till|until|and|through|thru)\s*$")
+
+
+def window(value):
+    """(start, end) when the value is a delivery window — two dates joined by a
+    dash, "to", "till" or "and" ("14.12.2026 – 24.12.2026", "between 14 Dec 2026
+    and 24 Dec 2026") — else None. A window read as one date lost its end: the
+    testers' force majeure table showed only the first day."""
+    s = str(value or "")
+    toks = list(_DATE_TOKEN.finditer(s))
+    if len(toks) != 2 or not _WINDOW_GLUE.match(s[toks[0].end():toks[1].start()]):
+        return None
+    a, b = parse_date(toks[0].group(0)), parse_date(toks[1].group(0))
+    return (a, b) if a and b else None
+
+
+def iso_or_window(value) -> str:
+    """A date as ISO, a window as "ISO – ISO", anything else as given."""
+    w = window(value)
+    if w:
+        return f"{w[0].isoformat()} \u2013 {w[1].isoformat()}"
+    return iso(value) or str(value or "")
+
+
+def fmt_window(value) -> str:
+    """fmt_date, keeping both ends of a window: 14.12.2026 – 24.12.2026."""
+    w = window(value)
+    if w:
+        return f"{w[0]:%d.%m.%Y} \u2013 {w[1]:%d.%m.%Y}"
+    return fmt_date(value)
+
+
 def find_dates(text: str) -> list[str]:
     """Every date in a blob of text, in order of appearance, as ISO strings."""
     out: list[str] = []

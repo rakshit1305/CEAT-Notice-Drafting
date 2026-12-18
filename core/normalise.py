@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .schema import MODES, QUESTIONS, TABLE_COLS, label
-from .words import iso, is_plain_amount, to_float
+from .words import iso, iso_or_window, is_plain_amount, to_float
 
 # Every field that holds a date. Anything here that does not parse as a date
 # is not stored.
@@ -33,7 +33,7 @@ DATE_FIELDS = {
 MONEY_FIELDS = {"amount", "dues", "deposit_held", "principal", "tax", "part_paid",
                 "discount_amt"}
 CLAUSE_FIELDS = {"clause_no", "obligation_clause", "fm_notice_clause", "fm_def_clause", "fm_relief_clause",
-                 "fm_mitigate_clause", "fm_continue_clause"}
+                 "fm_mitigate_clause", "fm_continue_clause", "fm_payment_clause", "fm_end_clause"}
 YES_NO_FIELDS = {"effect_on_receipt", "prior"}
 # Deadlines. Each holds a number and a unit and nothing else: free text here was
 # printed into "within {…} from the date of receipt of this notice", and a
@@ -324,7 +324,8 @@ def _rows(key: str, v) -> list:
         r = dict(r)
         for c in list(r):
             if c in date_cols and str(r[c] or "").strip():
-                r[c] = iso(r[c]) or r[c]
+                # a delivery window keeps both of its dates
+                r[c] = iso_or_window(r[c])
             elif c in money_cols and str(r[c] or "").strip():
                 f = to_float(r[c])
                 if f is not None:

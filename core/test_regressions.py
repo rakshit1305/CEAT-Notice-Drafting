@@ -1624,10 +1624,14 @@ def test_a_fact_with_despite_does_not_clear_a_check():
                           "The reminder of 30.06.2026 is after the due date.")
 
 
-def test_the_letterhead_has_no_line_and_the_footer_no_running_title():
+def test_the_only_letterhead_line_is_under_the_website_and_the_footer_has_no_running_title():
+    # Round three: the testers asked for the black rule under www.ceat.com back
+    # (the brass one under the whole letterhead had been taken out in round two).
     import io, docx as _docx
     d = _docx.Document(io.BytesIO(D.to_docx("recovery", copy.deepcopy(RECOVERY_FIXED))))
-    assert not d.element.body.xpath(".//*[local-name()='pBdr']")
+    bdrs = d.element.body.xpath(".//*[local-name()='pBdr']")
+    assert len(bdrs) == 1
+    assert bdrs[0].getparent().getparent().xpath("string(.)").strip() == "www.ceat.com"
     foot = " ".join(p.text for p in d.sections[0].footer.paragraphs)
     assert "Demand notice" not in foot and "—" not in foot and "Page" in foot
 
@@ -1890,3 +1894,225 @@ def test_clear_and_calendar_days_are_kept_as_said():
     assert period("7 clear days") == "7 (SEVEN) clear days"
     assert period("15 calendar days") == "15 (FIFTEEN) calendar days"
     assert D.undertaking_default("7 (SEVEN) working days") == "15 (FIFTEEN) days"
+
+
+# ---- legal gaps, round three ("gaps open in legal.docx") ---------------------
+
+def _docx_xml(kind, case):
+    import io, zipfile
+    z = zipfile.ZipFile(io.BytesIO(D.to_docx(kind, copy.deepcopy(case))))
+    return z.read("word/styles.xml").decode(), z.read("word/document.xml").decode()
+
+
+def test_the_notice_file_names_times_new_roman_in_its_defaults_and_normal_style():
+    styles, doc = _docx_xml("recovery", RECOVERY_FIXED)
+    dd = re.search(r"<w:docDefaults>.*?</w:rPrDefault>", styles, re.S).group(0)
+    assert 'w:ascii="Times New Roman"' in dd and 'w:hAnsi="Times New Roman"' in dd and 'w:val="22"' in dd
+    normal = re.search(r'<w:style [^>]*w:styleId="Normal".*?</w:style>', styles, re.S).group(0)
+    assert 'w:ascii="Times New Roman"' in normal
+    assert "Georgia" not in styles + doc
+
+
+def test_the_rule_sits_under_www_ceat_com_black_one_and_a_half_point_six_point_gap():
+    _, doc = _docx_xml("s138", S138_FIXED)
+    i = doc.find(">www.ceat.com<")
+    p = doc[doc.rfind("<w:p>", 0, i):i]
+    assert '<w:bottom w:val="single" w:sz="12" w:space="6" w:color="000000"/>' in p
+    assert p.index("<w:pBdr>") < p.index("<w:spacing") < p.index("<w:jc")        # schema order
+    assert "CIN:" not in p                                         # the website is a line of its own
+
+
+def test_the_sign_off_is_as_each_types_approved_template_has_it():
+    assert T.faithfully("recovery") and T.faithfully("consumer")
+    assert T.faithfully("termination") and T.faithfully("cnd")
+    for k in ("s138", "breach", "fm", "price", "renewal", "generic"):
+        assert not T.faithfully(k), k
+    assert "Yours faithfully,\nFor CEAT Limited" in text("recovery", RECOVERY_FIXED)
+    t = text("s138", S138_FIXED)
+    assert "Yours faithfully" not in t and "For CEAT Limited" in t
+    assert "Yours faithfully" not in text("fm", FM) and "Yours faithfully" not in text("renewal", REN)
+
+
+def test_force_majeure_table_claims_only_the_part_the_facts_say_is_prevented():
+    c = dict(FM, mitigation="insurer surveyor appointed",
+             quantities=[dict(period="December 2026", sched="2400", done="0", pend="2400",
+                              due="14.12.2026 – 24.12.2026")],
+             affected="Its December 2026 delivery obligation of 2,400 tyres is affected. Of these, 1,500 tyres "
+                      "can be met from the Nashik plant and only 900 tyres of size 11R22.5 16PR are prevented.")
+    t = text("fm", c)
+    assert "Less: to be met from the Company's Nashik plant |  |  | 1500 |" in t
+    assert "Affected by the event (claimed) |  |  | 900 |" in t
+    assert "performing its December" not in t                    # a sentence with its own verb stands alone
+    # "not affected" is not a claim
+    c["affected"] = "Of 2,400 tyres, 900 tyres are not affected."
+    assert "(claimed) |  |  | 900" not in text("fm", c)
+
+
+def test_a_delivery_window_keeps_both_dates_however_it_arrives():
+    from core.normalise import _rows
+    from core import freetext as F
+    from core.words import fmt_window
+    assert _rows("quantities", [dict(due="14.12.2026 – 24.12.2026")])[0]["due"] == "2026-12-14 – 2026-12-24"
+    assert fmt_window("2026-12-14 – 2026-12-24") == "14.12.2026 – 24.12.2026"
+    assert fmt_window("2026-12-14") == "14.12.2026"
+    rows_ = F._rows_from_lines("December 2026 | 2400 | 0 | 2400 | 14.12.2026 to 24.12.2026",
+                               ["period", "sched", "done", "pend", "due"])
+    assert rows_[0]["due"] == "2026-12-14 – 2026-12-24"
+    c = dict(FM, quantities=[dict(period="December 2026", sched="10", done="0", pend="10",
+                                  due="2026-12-14 – 2026-12-24")])
+    t = text("fm", c)
+    assert "Delivery window" in t and "14.12.2026 – 24.12.2026" in t
+
+
+_FM_AGREEMENT = """14. Force Majeure
+14.1 "Force Majeure" means any event beyond the reasonable control of the affected Party, including flood.
+14.2 The Party affected by Force Majeure shall give written notice to the other Party within 10 (ten) days of the occurrence of the event.
+14.3 During the Force Majeure period, the affected Party's obligations shall be suspended to the extent they are prevented.
+14.4 The affected Party shall use all reasonable endeavours to mitigate the effect of the Force Majeure event.
+14.5 Force Majeure shall not excuse any obligation to pay money due for Products already delivered.
+14.6 If the Force Majeure event continues for more than 30 (thirty) days, the Buyer may cancel the affected quantities.
+14.7 The affected Party shall notify the other Party within 3 (three) days of the Force Majeure event coming to an end.
+"""
+
+
+def test_force_majeure_money_already_due_and_notice_when_the_event_ends():
+    from core import clauses as K
+    from core.extract import Doc
+    docs = [Doc(name="agreement.txt", text=_FM_AGREEMENT)]
+    m = K.fm_map(docs, "14")
+    assert m["payment"] == "14.5" and m["end_notice"] == "14.7" and m["end_days"] == 3
+    assert m["notice"] == "14.2" and m["notice_days"] == 10 and m["continue"] == "14.6"
+    found = A._clause_facts("fm", dict(FM), docs, A.Found())
+    assert found.values["fm_payment_clause"] == "14.5" and found.values["fm_end_clause"] == "14.7"
+    t = text("fm", dict(FM, **found.values))
+    assert "in terms of Clause 14.7, will notify you within 3 (THREE) days of the said event coming to an end" in t
+    assert "In terms of Clause 14.5, the said event does not excuse any obligation to pay money already due" in t
+    t0 = text("fm", FM)
+    assert "14.5" not in t0 and "coming to an end" not in t0          # nothing without the clause
+
+
+def test_cease_and_desist_cites_the_approved_trade_mark_sections_on_their_facts():
+    t = text("cnd", _sandhu())
+    assert "Section 29(1) and Section 29(2)(c)" in t and "Section 29(6)" in t
+    assert "Section 27(2) of the Trade Marks Act, 1999" in t
+    assert "Section 135 of the Trade Marks Act, 1999" in t
+    assert "within the meaning of Section 134(2) of the Trade Marks Act, 1999" in t
+    assert "Section 103" not in t and "316(2)" not in t          # no counterfeit or false mark on these facts
+    assert "Copyright Act" not in t                               # not in CEAT's approved template
+    # one paragraph, as in the approved notice, not split at its sentences
+    p29 = next(p for p in t.split("\n\n") if "Section 29(1)" in p)
+    assert "Section 29(6)" in p29
+    f = text("cnd", _sandhu(cnd_acts="On 28.11.2026 the investigator bought two counterfeit tyres bearing the "
+                                     "CEAT mark at the shop; they are not manufactured by the Company."))
+    assert "Section 103" in f and "Section 104" in f and "Section 105" in f and "Section 316(2)" in f
+    assert "lodge a criminal complaint" in f
+    n = text("cnd", _sandhu(cnd_acts="The shop sells tyres that are not counterfeit, under the name SEAT, "
+                                     "deceptively similar to CEAT."))
+    assert "Section 29(1)" not in n and "Section 27(2)" in n and "Section 103" not in n
+
+
+def test_a_cease_and_desist_for_a_right_that_is_not_a_trade_mark_cites_nothing():
+    t = text("cnd", _sandhu(cnd_right="Confidential dealer pricing information under the Dealership Agreement"))
+    assert "Trade Marks Act" not in t and "Section 1" not in t
+
+
+def test_non_renewal_says_the_goods_lying_with_them_are_the_companys():
+    c = dict(REN, intent="Do not renew", stock_held="", wind_down=(
+        "Clause 18.1(a): You shall hand over to the Company or its nominee all goods of the Company then "
+        "lying with it, within 30 days;\nClause 18.1(b): The Agent shall hand over all records."))
+    t = text("renewal", c)
+    assert "All goods of the Company lying with you are, and remain, the property of the Company" in t
+    assert "no lien over them" in t
+    assert "you shall" not in t.lower() and "lying with it" not in t
+    assert "hand over to the Company or its nominee all goods of the Company then lying with you" in t
+    c["stock_held"] = "312 tyres of consignment stock valued at INR 18,40,000"
+    assert "The following goods in your possession are, and remain, the property of the Company" in \
+        text("renewal", c)
+
+
+def test_agreement_titles_keep_small_words_in_lower_case():
+    from core import freetext as F
+    assert C.title_case("Carrying And Forwarding Agent Agreement") == "Carrying and Forwarding Agent Agreement"
+    assert C.title_case("CARRYING AND FORWARDING AGENT AGREEMENT") == "Carrying and Forwarding Agent Agreement"
+    assert C.title_case("C&F Agent Agreement with LLP") == "C&F Agent Agreement with LLP"
+    t = text("renewal", dict(REN, agreement_name="Carrying And Forwarding Agent Agreement"))
+    assert "Carrying And" not in t and "Carrying and Forwarding Agent Agreement" in t
+
+
+def test_a_cap_clause_given_only_as_a_number_is_named_not_quoted_empty():
+    for cc in ("14.3", "Clause 14.3", "Cl. 14.3"):
+        p = D.cap_para(dict(cap_clause=cc, cap_answer="the cap excludes wilful default"))
+        assert "“”" not in p and p.startswith("The Company has considered Clause 14.3 of the Agreement.")
+    p = D.cap_para(dict(cap_clause="Cl. 14.3 – liability shall not exceed INR 5 lakh", cap_answer="it excludes fraud"))
+    assert "which provides that “liability shall not exceed INR 5 lakh”" in p
+    p = D.cap_para(dict(cap_clause="30 days after delivery no claim shall lie", cap_answer="it excludes fraud"))
+    assert "Clause 30" not in p
+
+
+def test_an_empty_quotation_or_a_table_that_is_not_there_is_critical(monkeypatch):
+    c = _konark(cap_clause="14.3", cap_answer="the cap excludes wilful default")
+    r = validate("breach", copy.deepcopy(c))
+    assert not any("empty quotation" in f for _, f in r.flags)
+    # forced: a quotation that did not fill, and a pointer to a table that is not there
+    monkeypatch.setattr(D, "cap_para", lambda case: "The Company has considered Clause 14.3, which provides "
+                                                    "that “”. The figures are in the demands table.")
+    r = validate("breach", copy.deepcopy(c))
+    crit = [f for sev, f in r.flags if sev == "crit"]
+    assert any("empty quotation marks" in f for f in crit)
+    assert not any("no table" in f for f in crit)                  # the breach notice has its Schedule
+    r = validate("generic", copy.deepcopy(_generic()))
+    crit = [f for sev, f in r.flags if sev == "crit"]
+    assert any("demands table" in f and "no table" in f for f in crit)
+
+
+def test_consumer_reply_pointing_to_a_demands_table_answers_the_demands_below():
+    c = copy.deepcopy(CONSUMER_FIXED)
+    if not c.get("paras"):
+        pytest.skip("fixture has no para-wise answers")
+    c["paras"][0] = dict(c["paras"][0], stance="Deny",
+                         text="The remaining demands are addressed separately in the demands table.")
+    t = text("consumer", c)
+    assert "demands table" not in t and "addressed separately" not in t
+    if any(len(str(x.get("d") or "")) > 3 for x in c.get("demands") or []):
+        assert "dealt with below" in t and ("demand" in t.split("dealt with below", 1)[1])
+    r = validate("consumer", copy.deepcopy(c))
+    assert not any("no table" in f for _, f in r.flags)
+
+
+def test_the_third_person_becomes_you_only_where_it_is_the_subject():
+    assert C.house_you("The money outstanding from the dealer is nil.")[0] == "The money outstanding from you is nil."
+    assert C.house_you("The dealer replied on 27.11.2026 that he would attend to this.")[0] == \
+        "You replied on 27.11.2026 that you would attend to this."
+    assert C.house_you("The Dealer holds the equipment as a bailee.")[0] == "You hold the equipment as a bailee."
+    assert C.house_you("The dealer said the manager was away and he would call.")[0] == \
+        "You said the manager was away and he would call."              # "he" is the manager
+    assert C.house_you("Mr. R. Selvakumar replied that he would attend.")[0] == \
+        "Mr. R. Selvakumar replied that he would attend."
+    assert C.house_you("The Dealer's account shows dues.")[0] == "Your account shows dues."
+
+
+def test_a_return_demand_carries_the_asset_codes_and_serial_numbers():
+    c = _generic(gen_facts="The equipment at the premises consists of Wheel aligner, 3D camera type, asset code "
+                           "CL/EQ/2023/0447, serial no. WA-3307-K, book value 385000; Wheel balancer, automatic, "
+                           "asset code CL/EQ/2023/0448, serial no. WB-1142-K, book value 120000.",
+                 gen_demand="return the wheel aligner and the wheel balancer")
+    t = text("generic", c)
+    assert "The equipment to be returned is identified as follows:" in t
+    assert "Wheel aligner, 3D camera type | CL/EQ/2023/0447 | WA-3307-K | 3,85,000" in t
+    assert "Total |  |  | 5,05,000" in t
+    # a demand that already names the codes is left as it is
+    c["gen_demand"] = "return the wheel aligner (asset code CL/EQ/2023/0447)"
+    assert "identified as follows" not in text("generic", c)
+
+
+def test_the_honorific_comes_from_the_case_and_is_never_guessed():
+    c = _generic(noticee_name="R. Selvakumar",
+                 gen_facts="On 27.11.2026, Mr. R. Selvakumar replied that he would attend to this.")
+    t = text("generic", c)
+    assert "\nMr. R. Selvakumar\n" in t
+    assert not any("No Mr." in f for _, f in validate("generic", copy.deepcopy(c)).flags)
+    c["gen_facts"] = "On 27.11.2026, the proprietor replied that the machines would be returned."
+    t = text("generic", c)
+    assert "\nR. Selvakumar\n" in t and "Mr. R. Selvakumar" not in t
+    assert any("No Mr. / Ms. / Mrs. before “R. Selvakumar”" in f
+               for _, f in validate("generic", copy.deepcopy(c)).flags)

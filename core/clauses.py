@@ -62,6 +62,12 @@ def days_in(sentence: str) -> int | None:
 
 # What each force majeure sub-clause does, by its words. First match wins.
 _FM_ROLES = (
+    # Notice when the event ENDS ("notify … within 3 days of the event coming to
+    # an end") — checked before the notice of the event itself, which it would
+    # otherwise be read as.
+    ("end_notice", r"\b(?:notify|notice|inform)\w*\b[^.]{0,160}\bwithin\b[^.]{0,80}\b(?:end(?:s|ed|ing)?|"
+                   r"cessation|ceas(?:es|ed|ing)|conclu\w+|over)\b|\b(?:end|cessation|ceasing)\s+of\s+(?:the\s+)?"
+                   r"(?:force\s+majeure\s+)?(?:event|period|circumstances?)\b[^.]{0,120}\b(?:notify|notice|inform)"),
     ("definition", r"[“\"']?force\s+majeure[”\"']?\s+(?:means|shall\s+mean)|beyond\s+the\s+reasonable\s+control"),
     ("notice", r"\b(?:give|serve|issue)\b[^.]{0,60}\bnotice\b[^.]{0,80}\bwithin\b|\bnotify\b[^.]{0,80}\bwithin\b"),
     ("relief", r"\bsuspend|\bextended\b|\bextension\s+of\s+time|\bno\s+liquidated\s+damages"),
@@ -81,10 +87,10 @@ def fm_map(docs, clause_no) -> dict:
         for role, rx in _FM_ROLES:
             if role not in out and re.search(rx, text, re.I):
                 out[role] = num
-                if role == "notice":
+                if role in ("notice", "end_notice"):
                     n = days_in(text)
                     if n:
-                        out["notice_days"] = n
+                        out["notice_days" if role == "notice" else "end_days"] = n
                 break
     return out
 

@@ -107,6 +107,9 @@ LABELS = {
     "fm_notice_clause": "Sub-clause requiring the notice", "fm_notice_days": "Days allowed for the notice",
     "fm_def_clause": "Sub-clause defining force majeure", "fm_relief_clause": "Sub-clause suspending performance",
     "fm_mitigate_clause": "Sub-clause on mitigation", "fm_continue_clause": "Sub-clause on termination",
+    "fm_payment_clause": "Sub-clause: force majeure does not excuse money already due",
+    "fm_end_clause": "Sub-clause requiring notice when the event ends",
+    "fm_end_days": "Days allowed for the notice that the event has ended",
     "cap_clause": "Provision limiting the claim", "cap_answer": "Why it does not limit this claim",
     "stock_held": "Company's goods held by them (quantity and value)",
     "stock_clause": "Clause keeping the goods the Company's",
@@ -554,6 +557,12 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("terms", "On what terms, and by when should they confirm? If not renewing, what must they wind down?",
           ["renewal_term", "revised_terms", "confirm_by", "wind_down", "notice_period"],
           ph="e.g. a further term of 2 years on existing terms; confirm by 01.02.2027"),
+        Q("stock", "Is any of CEAT's stock or equipment with them that remains CEAT's property? Quantity and value.",
+          ["stock_held"],
+          hint="Consignment stock, equipment on loan, display units. The notice says they are the Company's "
+               "property, gives the quantity and value, and records that the holder has no lien over them.",
+          ph="e.g. 86 tyres of consignment stock valued at INR 4,12,000; 2 tyre changers valued at INR 1,10,000",
+          when=lambda c: str(c.get("intent") or "").startswith("Do not")),
     ] + _SEND,
 
     "fm": _PARTY + [
@@ -574,6 +583,17 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. 14.2"),
         Q("fm_ndays", "Within how many days of the event must the notice be given?", ["fm_notice_days"],
           kind="text", ph="e.g. 10"),
+        Q("fm_pay", "Which sub-clause says force majeure does not excuse money already due?",
+          ["fm_payment_clause"], kind="text",
+          hint="Read from the agreement when it is attached. The notice records that the event "
+               "does not excuse payment of money already due.",
+          ph="e.g. 14.5"),
+        Q("fm_end", "Which sub-clause requires notice when the event ends?", ["fm_end_clause"], kind="text",
+          hint="Read from the agreement when it is attached. The notice says the Company will "
+               "notify them within that period of the event coming to an end.",
+          ph="e.g. 14.7"),
+        Q("fm_edays", "Within how many days of the event ending must that notice be given?", ["fm_end_days"],
+          kind="text", ph="e.g. 3", when=lambda c: bool(str(c.get("fm_end_clause") or "").strip())),
         Q("impact", "What can't be performed, for how long, and what is being done about it?",
           ["affected", "impact", "mitigation"],
           ph="e.g. despatches suspended; 6–8 weeks; production shifting to Halol"),

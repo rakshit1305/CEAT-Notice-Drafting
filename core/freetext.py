@@ -13,7 +13,8 @@ question so it can be corrected.
 from __future__ import annotations
 import re
 
-from .words import find_amounts, find_dates, iso, parse_date, to_float
+from .words import find_amounts, find_dates, iso, iso_or_window, parse_date, to_float, window
+from .compose import title_case
 
 # ---------------------------------------------------------------- helpers --
 ADDR_START = re.compile(
@@ -149,6 +150,9 @@ def _rows_from_lines(raw: str, cols: list[str]) -> list[dict]:
                                               "finding", "remark", "detail")]
         date_cols = [c for c in cols if c in ("date", "due")]
         for p in parts:
+            if window(p) and "due" in date_cols and not row["due"]:
+                row["due"] = iso_or_window(p)       # a delivery window keeps both ends
+                continue
             d = parse_date(p)
             clean = re.sub(r"^(?:INR|Rs\.?|\u20b9)\s*", "", p, flags=re.I).strip().rstrip("/-").strip()
             if d and date_cols:
@@ -832,7 +836,7 @@ def narrative(kind: str, text: str) -> tuple[dict, dict, list]:
         put("clause_no", m.group(1))
     m = re.search(r"\b(\w[\w\s]{2,40}?agreement)\s+dated\s+(" + DATE_RX + r")", t, re.I)
     if m:
-        put("agreement_name", m.group(1).strip().title())
+        put("agreement_name", title_case(m.group(1).strip()))
         put("agreement_date", _d(m.group(2)))
     m = re.search(r"jurisdiction\D{0,18}\b(?:at|of|in)\s+([A-Z][A-Za-z]+)", t)
     if m:

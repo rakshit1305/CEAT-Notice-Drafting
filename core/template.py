@@ -47,7 +47,7 @@ def plural(s: str, n: int) -> str:
     """cheque(s) / was/were / it/they, resolved for the actual count."""
     many = n > 1
     s = re.sub(r"\b(\w+)\(s\)", lambda m: m.group(1) + ("s" if many else ""), s)
-    for one in ("was/were", "it/they", "is/are", "has/have"):
+    for one in ("was/were", "it/they", "it/them", "is/are", "has/have"):
         a, b = one.split("/")
         s = s.replace(one, b if many else a)
     return s
@@ -106,6 +106,20 @@ def para(kind: str, anchor: str) -> str | None:
             if q.lower().startswith(a):
                 return strip_instructions(q)
     return None
+
+
+@lru_cache(maxsize=None)
+def faithfully(kind: str) -> bool:
+    """Does this type's approved template sign off "Yours faithfully," before
+    the signature? CEAT's own samples differ: the recovery, consumer-reply,
+    termination and cease-and-desist notices have it; the cheque-bounce,
+    breach, force majeure, price and renewal notices go straight to "For CEAT
+    Limited". The reference file is the authority, as for every other line."""
+    tpl = SK.notice_ref(kind).template or ""
+    i = tpl.find("{{SIGNATORY_BLOCK}}")
+    if i < 0:
+        return False
+    return bool(re.search(r"(?i)yours\s+faithfully", tpl[max(0, i - 160):i]))
 
 
 def subject(kind: str) -> str | None:

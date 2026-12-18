@@ -15,9 +15,21 @@ any tagline unless it appears on CEAT's official letterhead.
 **When CEAT supplies their artwork**, it replaces the text block above with no code
 change: drop `letterhead.docx` (their Word template — preferred) or `letterhead.png`
 (the header strip) into `skill/assets/`. See `skill/assets/README.md`. The letterhead is
-placed at the top of page 1. There is no rule (line) under the letterhead and no
-running title in the footer; every page is numbered `Page n of m`. With CEAT's own
-Word template in place, its letterhead, text style and page layout are used exactly.
+placed at the top of page 1. `www.ceat.com` sits on a line of its own, and directly
+under it runs a solid black rule across the full text width — as in the approved
+notice, a bottom paragraph border on the `www.ceat.com` line: single, colour 000000,
+1.5 pt, 6 pt between the text and the line. There is no running title in the footer;
+every page is numbered `Page n of m`. With CEAT's own Word template in place, its
+letterhead, text style and page layout are used exactly.
+
+**Font:** Times New Roman, 11 pt, set in the document defaults as well as the Normal
+style, so the notice never opens in the reader's own default font.
+
+**Sign-off:** as each type's approved template has it. "Yours faithfully," stands before
+"For CEAT Limited" only where the type's template (below `## Template` in its reference
+file) has it — today the recovery, consumer-reply, termination and cease-and-desist
+notices. The cheque-bounce, breach, force majeure, price, renewal and generic notices go
+straight to "For CEAT Limited".
 
 Letterhead-width: 16 cm
 

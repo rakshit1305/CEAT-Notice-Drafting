@@ -92,8 +92,43 @@ Sir/Madam,
 8. This notice is issued without prejudice to the Company's rights and remedies, all of
    which are expressly reserved, including the right to proceed without further notice.
 
+Yours faithfully,
+
 {{SIGNATORY_BLOCK}}
 ```
+
+## Statutory provisions (CEAT's approved cease-and-desist notice)
+The paragraphs below are taken from CEAT's approved cease-and-desist notice, as they
+stand. Only these are cited — no other section is added from memory — and each is used
+only on the facts it states. `{{MARKS}}` is the trade mark relied on ("the said trade
+mark" / "the said trade marks"); `(s)`, `is/are` resolve for the number of marks.
+
+**TM s.29 infringement (a registered mark, used as it is, on the same goods):**
+> That your aforesaid acts of using a mark identical with {{MARKS}}, in the course of trade, in relation to the very goods in respect of which {{MARKS}} is/are registered, constitute infringement of the Company's registered trade mark(s) under Section 29 of the Trade Marks Act, 1999. In particular, your use falls squarely within Section 29(1) and Section 29(2)(c) of the said Act, and by virtue of Section 29(3) thereof the Court shall presume that such use is likely to cause confusion on the part of the public. Your acts of affixing {{MARKS}} to the goods, offering and exposing the goods for sale under {{MARKS}}, stocking them for those purposes and putting them on the market amount to "use" of {{MARKS}} within the meaning of Section 29(6) of the said Act.
+
+**TM s.27(2) passing off (any trade mark):**
+> That your aforesaid acts further amount to passing off of your goods as and for the goods of the Company, the Company's rights of action in respect whereof are expressly preserved by Section 27(2) of the Trade Marks Act, 1999.
+
+**TM passing off, counterfeit goods (counterfeit goods only):**
+> By selling materially inferior counterfeit tyres under {{MARKS}}, you are misappropriating the Company's hard-earned goodwill, deceiving the purchasing public, and causing incalculable damage and dilution to the reputation of {{MARKS}}.
+
+**TM offences ss.103 to 105 (counterfeit goods or a false mark applied):**
+> That your aforesaid acts additionally constitute cognizable criminal offences. Falsifying {{MARKS}} and/or falsely applying it/them to goods is punishable under Section 103 of the Trade Marks Act, 1999 with imprisonment for a term which shall not be less than six months but which may extend to three years, and with fine which shall not be less than fifty thousand rupees but which may extend to two lakh rupees. Selling, letting for hire, exposing for sale or having in possession for sale goods to which a false trade mark or false trade description is applied is punishable under Section 104 of the said Act. A second or subsequent conviction attracts the enhanced penalty prescribed under Section 105 of the said Act, namely imprisonment for a term which shall not be less than one year but which may extend to three years and fine which shall not be less than one lakh rupees but which may extend to two lakh rupees.
+
+**BNS, counterfeit goods (counterfeit goods only):**
+> That your conduct further reveals an intention tainted with fraud. By deliberately manufacturing and/or selling counterfeit goods bearing {{MARKS}} with knowledge of the consequences, you have deceived and cheated the Company and the purchasing public, attracting the penal provisions of Section 316(2) (criminal breach of trust) and Section 318(4) (cheating) of the Bharatiya Nyaya Sanhita, 2023 ("BNS"), causing wrongful loss to the Company and wrongful gain to yourself.
+
+**TM s.135 reliefs (after the consequences paragraph, any trade mark):**
+> Such proceedings shall include, without limitation, a suit for infringement and passing off seeking the reliefs available under Section 135 of the Trade Marks Act, 1999, namely an injunction, and at the option of the Company either damages or an account of profits, together with an order for the delivery-up of the infringing labels and marks for destruction or erasure, as well as an ex parte injunction and interlocutory orders under Section 135(2) of the said Act for discovery of documents, for preservation of the infringing goods, documents and other evidence, and restraining you from disposing of or dealing with your assets in a manner which may adversely affect the Company's ability to recover damages, costs and other pecuniary remedies.
+
+**TM criminal complaint (counterfeit goods or a false mark applied):**
+> The Company shall additionally be constrained to lodge a criminal complaint and to seek search and seizure of the infringing goods through the appropriate authorities.
+
+**TM s.134(2) jurisdiction (courts at the place where CEAT carries on business):**
+> Without prejudice to the Company's other rights, any legal proceedings arising out of or in connection with this notice shall be subject to the jurisdiction of the courts at {{JURISDICTION_PLACE}}, the Company actually and voluntarily carrying on business at {{JURISDICTION_PLACE}} within the meaning of Section 134(2) of the Trade Marks Act, 1999.
+
+**TM criminal proceedings elsewhere (counterfeit goods or a false mark applied):**
+> The Company expressly reserves its right to initiate criminal proceedings at any place where the cause of action has arisen.
 
 ## Mandatory checklist (run before delivering)
 - [ ] The right asserted is identified and the basis on which CEAT holds it is stated.
@@ -114,8 +149,11 @@ Sir/Madam,
   marks fell away. Without that recital the ex-dealer's defence is that it was authorised.
 - Where the goods are counterfeit rather than genuine goods sold outside the network, say
   so in terms. Those are different wrongs and attract different relief.
-- Do not assert criminal liability under a specific section unless CEAT's counsel has
-  settled which section applies on these facts.
+- Cite only the statutory paragraphs above, which are CEAT's approved wording, and each only
+  on the facts it states: the offence and BNS paragraphs only where the goods are
+  counterfeit or a false mark has been applied. No other section is added. A right that is
+  not a trade mark (confidential information, copyright, a post-termination covenant) has
+  no approved statutory paragraph yet; counsel adds one before issue.
 
 ## Letterhead (same as the approved notices)
 Every draft MUST open with CEAT's full official letterhead exactly as defined in
