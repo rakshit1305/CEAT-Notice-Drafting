@@ -104,21 +104,20 @@ Sir/Madam,
    paragraph 9 — if they don't, stop and flag the discrepancy to the user rather than
    drafting either figure. If no breakup was supplied, omit this paragraph entirely.)
 
-10. You received the Said Materials as per your requirement and yet failed to pay,
-    demonstrating a false and fraudulent intention from the beginning. Your acts and
-    conduct are patently illegal, untenable and contrary to settled principles of law.
-
-11. In the aforesaid circumstances, the Company hereby calls upon you to pay the
+10. In the aforesaid circumstances, the Company hereby calls upon you to pay the
     aforesaid sum of INR {{AMOUNT_FIGURES}} ({{AMOUNT_WORDS}}) along with interest @
     {{INTEREST_RATE}}% p.a.
 
-12. Through your deliberate and wilful actions you have deceived and cheated the Company,
-    attracting the penal provisions of Sections 316(2) and 318(4) of the Bharatiya Nyaya
-    Sanhita, 2023, causing wrongful loss to the Company and wrongful gain to yourself.
+{{DISHONEST_INTENT_PARA}}   (include ONLY where the pleaded facts show a dishonest
+    intention when the Said Materials were obtained — see the "Criminal offence — only on
+    pleaded facts" block in `clause-library.md`. Goods sold on credit are not held in
+    trust, and non-payment alone does not show a dishonest plan at the start: with no
+    such facts, omit this paragraph, cite no section of the BNS, and say "appropriate
+    legal proceedings" in the closing paragraph, not "civil as well as criminal".)
 
-13. In case you fail to pay the aforesaid amount within 10 days from the date of receipt
-    of this notice, the Company will initiate appropriate legal proceedings, civil as
-    well as criminal, against you at your entire risk as to costs and consequences.
+11. In case you fail to pay the aforesaid amount within 10 days from the date of receipt
+    of this notice, the Company will initiate appropriate legal proceedings against you
+    at your entire risk as to costs and consequences.
 
 {{JURISDICTION_PARA}}   (optional — include ONLY if a place of jurisdiction was supplied
 or defaulted per "Required inputs" above; use the "Jurisdiction / place of proceedings"
@@ -138,8 +137,10 @@ For CEAT Limited
       demanded amount. (If the table total and the demanded figure differ, flag it.)
 - [ ] Interest @ **8% p.a.** stated (or the rate the user specified).
 - [ ] Demand gives **10 days** from receipt.
-- [ ] BNS Sections **316(2)** and **318(4)** referenced (and 2(36)/2(37) if used).
-- [ ] Civil **and** criminal proceedings language present.
+- [ ] No BNS section, no "false and fraudulent intention" wording and no "civil as well
+      as criminal" proceedings unless the facts pleaded in the notice show a dishonest
+      intention from the start. Goods on credit are not held in trust; non-payment alone
+      does not show a dishonest plan.
 - [ ] If a principal/GST breakup was supplied, the breakup paragraph appears in the
       drafted text and its components sum exactly to the demanded figure — if they don't
       tie out, drafting stopped and the discrepancy was raised with the user, not guessed.

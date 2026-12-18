@@ -32,6 +32,8 @@ from core import detect as DETECT
 from core import draft as DRAFT
 from core import extract as EXTRACT
 from core import models as MODELS
+from core import normalise as NORM
+from core import instructions as INS
 from core import offices as OFF
 from core import skill_loader as SK
 from core import store as STORE
@@ -183,7 +185,7 @@ section[data-testid="stSidebar"] .stRadio label{font-size:.86rem;}
   font-family:var(--serif); font-size:.94rem; line-height:1.74;
   white-space:pre-wrap;
   box-shadow:0 1px 2px rgba(0,0,0,.04), 0 16px 36px -22px rgba(27,35,51,.35);}
-.lh{text-align:center; border-bottom:2px solid var(--brass-mark);
+.lh{text-align:center;
   padding-bottom:11px; margin-bottom:19px;}
 .lh b{font-size:1.24rem; letter-spacing:.02em;}
 .blank{background:#FBEFD8; color:#8A5A06; border-bottom:1px solid #C49A3C;
@@ -1225,6 +1227,31 @@ def ask(row):
             _unsoft(f0)                   # a choice made is an answer, not a default
             touch()
 
+    elif q.kind == "period":
+        # A deadline is a number and a unit, so that is all this takes: typed
+        # text here once printed "within Within 15 days of receipt of the
+        # notice from the date of receipt of this notice".
+        cur = CASE.get(f0)
+        canon = NORM.period(cur) if cur not in (None, "") else None
+        m = _re.match(r"^(\d+) \([^)]*\) (.+)$", canon or "")
+        n0 = int(m.group(1)) if m else None
+        u0 = (m.group(2) if m else "days").rstrip("s") + "s"
+        units = list(NORM.PERIOD_UNITS)
+        c1, c2 = st.columns([1, 2])
+        n = c1.number_input("Number", min_value=1, max_value=365, step=1, value=n0,
+                            key=f"{wk}_n", label_visibility="collapsed", placeholder="e.g. 15")
+        u = c2.radio("Unit", units, index=units.index(u0) if u0 in units else 0, key=f"{wk}_u",
+                     horizontal=True, label_visibility="collapsed")
+        if cur not in (None, "") and not canon:
+            st.markdown(f"<div class='ev'>Read as “{_h.escape(_short(str(cur)))}” — that is not a "
+                        "number and a unit, so it will not be used. Enter the period.</div>",
+                        unsafe_allow_html=True)
+        new = NORM.period(f"{int(n)} {u}") if n else None
+        if new and new != cur:
+            CASE[f0] = new
+            _unsoft(f0)
+            touch()
+
     elif q.kind == "date":
         cur = CASE.get(f0)
         d = _as_date(cur)
@@ -1621,7 +1648,11 @@ if go:
     with st.spinner("Reading the documents and checking the matter…"):
         sync_matter()         # so the model calls below are recorded against this matter
         found = read_into_case(KIND)
+        _before = {k: CASE.get(k) for k in NORM.PERIOD_FIELDS}
         rep = validate(KIND, CASE, list(DOCS.values()))
+        if any(CASE.get(k) != v for k, v in _before.items()):
+            # a period given in the instructions was applied: show it in its question
+            st.session_state["_reset_widgets"] = KIND
         st.session_state.report[KIND] = dict(found, rep=rep)
         st.session_state.drafted[KIND] = rep.ok
         if rep.ok:
@@ -1647,6 +1678,31 @@ with right:
                     f"History{f' ({n_hist})' if n_hist else ''}",
                     "Rules"])
 
+    def show_cleared(rep_):
+        """Checks the person overrode stay in view, with the words that cleared
+        them: one typed under the check can be changed or emptied here, and
+        the check comes back on the next re-check."""
+        done_ = list(getattr(rep_, "cleared", None) or [])
+        if not done_:
+            return
+        ovr_ = CASE.setdefault("_overrides", {})
+        with st.expander(f"Checks you overrode ({len(done_)})", expanded=False):
+            st.caption("Each of these would have stopped the draft. Empty the box (or take the "
+                       "sentence out of the instructions) and re-check to restore it.")
+            for b_, why_ in done_:
+                st.markdown(f"<span class='pill warn'>overridden</span> {_h.escape(_dmy(b_))}",
+                            unsafe_allow_html=True)
+                k_ = INS.bkey(b_)
+                if k_ in ovr_:
+                    was_ = str(ovr_.get(k_) or "")
+                    got_ = st.text_input("Your instruction on this check", value=was_,
+                                         key=f"ovrc_{KIND}_{k_}", label_visibility="collapsed")
+                    if got_ != was_:
+                        ovr_[k_] = got_
+                        touch()
+                else:
+                    st.caption(f"Cleared by your instruction: “{why_[:200]}”")
+
     # ---- 1. draft ---------------------------------------------------------
     with tabs[0]:
         # What was read from the documents is shown once, on the left, where
@@ -1667,10 +1723,25 @@ with right:
                 # Missing essentials are listed live just below. The copy kept
                 # from the last check would go on showing a gap already filled.
                 gaps = tuple(f"{label(k)} — " for k in CRITICAL.get(KIND, []))
+                ovr = CASE.setdefault("_overrides", {})
                 for b in rep.blockers:
                     if not b.startswith(gaps):
                         st.markdown(f"<span class='pill crit'>blocked</span> {_h.escape(_dmy(b))}",
                                     unsafe_allow_html=True)
+                        # The person has the last word: an instruction typed here
+                        # clears this check on the next re-check, and the check
+                        # stays on the draft as a review note naming it.
+                        k_ = INS.bkey(b)
+                        was_ = str(ovr.get(k_) or "")
+                        got_ = st.text_input("Your instruction on this check", value=was_,
+                                             key=f"ovr_{KIND}_{k_}", label_visibility="collapsed",
+                                             placeholder="To go ahead anyway, say so and why — e.g. "
+                                                         "“Proceed: the agreement allows this”")
+                        if got_ != was_:
+                            ovr[k_] = got_
+                            touch()
+            if rep is not None:
+                show_cleared(rep)
             # Live: recomputed from the answers on every run, not from the last check.
             if CRIT_OPEN:
                 st.markdown("Still needed for this notice type: "
@@ -1701,6 +1772,7 @@ with right:
                                 help="Rewrite any paragraph on the page. "
                                      "The .docx keeps its letterhead and numbering.")
 
+            show_cleared(rep)
             if rep.open_items:
                 st.warning("Open and shown as [● …] in the notice, nothing assumed: "
                            + "; ".join(rep.open_items), icon="⚪")

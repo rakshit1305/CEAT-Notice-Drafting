@@ -35,10 +35,11 @@ sources (e.g., Manupatra, SCC Online) and must NOT use the open internet beyond 
   critical against India Code).
 
 ## Which source to check for each notice type
-- **Section 138 notice** — Negotiable Instruments Act, 1881 (Sections 138, 141) and the
-  Bharatiya Nyaya Sanhita, 2023 (Sections 316(2), 318(4)) → India Code / India Kanoon.
-- **Recovery notice** — Bharatiya Nyaya Sanhita, 2023 (Sections 316(2), 318(4); and 2(36),
-  2(37) if used) → India Code / India Kanoon.
+- **Section 138 notice** — Negotiable Instruments Act, 1881 (Sections 138, 141) → India
+  Code / India Kanoon. The Bharatiya Nyaya Sanhita, 2023 (Sections 316(2), 318(4)) only
+  where the pleaded facts show a dishonest intention from the start.
+- **Recovery notice** — the contract and the invoices; the Bharatiya Nyaya Sanhita, 2023
+  (Sections 316(2), 318(4)) only where the pleaded facts support it → India Code / India Kanoon.
 - **Consumer-notice reply** — Consumer Protection Act, 2019 → India Code; Consumer
   Affairs / NCDRC for procedure/forum references.
 - **Breach / Termination / Renewal / Force majeure / Price adjustment** — these rely mainly

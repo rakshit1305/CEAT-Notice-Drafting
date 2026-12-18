@@ -1151,7 +1151,57 @@ def _prefer_filtered_rows(base: Found, merged: Found, case: dict, docs=None, kin
 
 
 # --------------------------------------------------------------------------
+# Money demands. A provision that caps, limits, excludes or time-bars the claim
+# has to be dealt with in the notice; a demand that went out ignoring a cap was
+# the testers' round-two finding.
+MONEY_KINDS = ("recovery", "breach", "termination", "generic")
+# Notices where goods of the Company's may be in the other side's hands.
+STOCK_KINDS = ("termination", "generic", "recovery", "breach", "renewal")
+
+
+def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found:
+    """What the attached agreement itself says about the clause relied on —
+    read from the text, never from the model, and never over an answer the
+    person gave."""
+    from . import clauses as K
+    v = found.values
+
+    def put(k, val, why):
+        if val in (None, "") or str(case.get(k) or "").strip():
+            return
+        if str(v.get(k) or "").strip():
+            return
+        v[k] = val
+        found.evidence[k] = why
+
+    cl = v.get("clause_no") or case.get("clause_no")
+    if kind == "fm" and cl:
+        m = K.fm_map(docs, cl)
+        for role, key in (("definition", "fm_def_clause"), ("notice", "fm_notice_clause"),
+                          ("relief", "fm_relief_clause"), ("mitigate", "fm_mitigate_clause"),
+                          ("continue", "fm_continue_clause")):
+            put(key, m.get(role), f"read from Clause {m.get(role)} of the attached agreement")
+        if m.get("notice_days"):
+            put("fm_notice_days", str(m["notice_days"]),
+                f"Clause {m.get('notice')}: notice within {m['notice_days']} days of the event")
+    if kind in STOCK_KINDS:
+        tc = K.title_clause(docs)
+        if tc:
+            put("stock_clause", tc[0] or "", f"the attached agreement keeps the goods the Company's: “{tc[1][:160]}”")
+    if kind in MONEY_KINDS:
+        lim = K.limits(docs)
+        if lim:
+            c0, s0 = lim[0]
+            put("cap_clause", (f"Clause {c0}: " if c0 else "") + s0[:400],
+                "a provision in the attached papers that caps, limits, excludes or time-bars a claim")
+    return found
+
+
 def analyse(kind: str, case: dict, docs: list[Doc]) -> Found:
+    return _clause_facts(kind, case, docs, _analyse(kind, case, docs))
+
+
+def _analyse(kind: str, case: dict, docs: list[Doc]) -> Found:
     """Model first when a key is present, deterministic reader as the floor.
 
     The two are merged, not alternatives: the deterministic pass supplies table

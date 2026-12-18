@@ -70,6 +70,10 @@ Sir/Madam,
 - [ ] Agreement identified by name AND date; breached clause cited.
 - [ ] Specific obligation and factual particulars of the breach stated.
 - [ ] A clear cure period given, running from receipt.
+- [ ] The cure demanded undoes the breach — e.g. take out the policy and produce it; stop the
+      sub-contracting. Payment is the cure only where the breach is non-payment; any other sum
+      is claimed separately, labelled as a separate claim, and the subject line matches it
+      ("default in payment of outstanding dues" only for unpaid dues).
 - [ ] Consequences of non-cure stated.
 - [ ] Rights-reserved / without-prejudice line present.
 - [ ] `⚠ [VERIFY: breached clause number and any contractual cure period/notice

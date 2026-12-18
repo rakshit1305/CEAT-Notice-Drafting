@@ -1129,7 +1129,13 @@ def test_a_time_barred_cheque_is_left_out_not_the_whole_notice():
               cheques=[_chq("772110", "300000", "2026-08-25"), _chq("772131", "385000", "2026-11-20"),
                        _chq("772140", "300000", "2026-11-26")])
     t = text("s138", c)
-    assert "772110" not in t and "INR 6,85,000/-" in t
+    assert "INR 6,85,000/-" in t
+    # Round two: left out in silence. Now said, with the reason and the right reserved.
+    assert "cheque no. 772110 dated" in t and "is not the subject of this notice" in t
+    assert "returned unpaid vide bank memo dated 25.08.2026" in t and "expired on 24.09.2026" in t
+    assert "reserves its right to recover it, together with interest, by civil proceedings" in t
+    assert "The sum of INR 3,00,000/- covered by cheque no. 772110" in t
+    assert "772110 |" not in t                     # not in the cheque table
     r = V.validate("s138", c)
     assert not r.blockers
     assert any("772110" in f[1] and "Left out" in f[1] for f in r.flags if f[0] == "crit")
@@ -1186,10 +1192,40 @@ def _konark(**kw):
 def test_a_loss_claim_is_not_called_dues_and_money_does_not_cure_the_breach():
     t = text("breach", _konark())
     assert "default in payment of outstanding dues" not in t
-    assert "claim of INR 41,20,000/- (Rupees Forty One Lakh Twenty Thousand Only) for loss" in t
-    assert "remedy/cure the aforesaid breach within 30 (THIRTY) days from the date of receipt of this notice." in t
-    assert "Payment of this sum shall not by itself cure the breach." in t
-    assert "by paying to the Company" not in t
+    assert "separate claim of INR 41,20,000/- (Rupees Forty One Lakh Twenty Thousand Only) for loss" in t
+    assert "remedy/cure the aforesaid breach within 30 (THIRTY) days from the date of receipt of this notice, " \
+           "and for that purpose to:" in t
+    assert "payment of it does not cure the breach" in t
+    assert "by paying to the Company" not in t and "pay to the Company the outstanding sum" not in t
+
+
+def test_the_cure_undoes_the_breach_policy_produced_and_sub_contracting_stopped():
+    # Round two: the cure for a lapsed policy and a sub-contract was "pay".
+    t = text("breach", _konark())
+    cure = t[t.index("remedy/cure the aforesaid breach"):t.index("Separately, and in addition")]
+    assert "take out (or reinstate) the insurance cover" in cure and "produce to the Company a copy of the policy" in cure
+    assert "stop the sub-contracting" in cure
+    assert "INR" not in cure                       # money is not the cure
+    assert "towards the loss caused to the Company by reason of the said breach" in t
+
+
+def test_typed_cure_steps_are_used_as_given():
+    c = _konark()
+    c["cure_steps"] = "Take out the transit policy and produce it; end the Raipur sub-contract"
+    t = text("breach", c)
+    assert "(a)\ttake out the transit policy and produce it;" in t or "take out the transit policy and produce it; and" in t
+    assert "end the Raipur sub-contract." in t
+
+
+def test_a_payment_breach_is_cured_by_paying():
+    c = _konark()
+    c.update(obligation="make payment for all Products supplied within 30 days of the invoice",
+             breach_facts="invoices of INR 7,90,500 remain unpaid", dues="790500")
+    c.pop("amount", None)
+    t = text("breach", c)
+    assert "default in payment of outstanding dues of INR 7,90,500/-" in t
+    assert "pay to the Company the outstanding sum of INR 7,90,500/-" in t
+    assert "Separately, and in addition" not in t
 
 
 def test_breach_notice_speaks_to_the_transporter_as_you():
@@ -1377,3 +1413,480 @@ def test_internal_words_left_in_a_notice_are_flagged():
     assert V.internal_words("see Highway_SOA.xlsx and the internal memo; Authority confirmed") == \
         ["Highway_SOA.xlsx", "internal memo", "Authority confirmed"]
     assert V.internal_words("the Company at www.ceat.com, Clause 4.1") == []
+
+
+# ===================================================== round two (18 Dec) ===
+# The testers' "outstanding gaps after round two". One test per gap.
+def test_no_criminal_section_on_non_payment_alone():
+    t = text("s138", S138_FIXED)
+    assert "316(2)" not in t and "318(4)" not in t and "tainted with fraud" not in t
+    r = text("recovery", RECOVERY_FIXED)
+    assert "316(2)" not in r and "fraudulent intention" not in r and "civil as well as criminal" not in r
+    assert "initiate appropriate legal proceedings against you" in r
+
+
+def test_a_criminal_section_only_on_pleaded_facts():
+    c = dict(S138_FIXED, dishonest_facts="the cheque was drawn on an account closed on 02.04.2026, two "
+                                         "months before it was handed over")
+    t = text("s138", c)
+    assert "That the cheque was drawn on an account closed on 02.04.2026" in t
+    assert "cheating punishable under Section 318(4) of the Bharatiya Nyaya Sanhita, 2023" in t
+    assert "316(2)" not in t                                  # nothing was entrusted
+    r = dict(RECOVERY_FIXED, dishonest_facts="the 86 tyres were consignment stock held for the Company, "
+                                             "and were sold and the proceeds kept")
+    t = text("recovery", r)
+    assert "Section 316(2)" in t and "civil as well as criminal" in t
+
+
+def test_an_unsupported_criminal_allegation_is_flagged():
+    c = dict(BREACH_FIXED, breach_facts="you cheated the Company by diverting stock")
+    assert "alleges a criminal offence" in flags("breach", c)
+
+
+def test_the_deadline_takes_a_number_and_a_unit_only():
+    from core.normalise import period
+    assert period("Within 15 days of receipt of the notice") == "15 (FIFTEEN) days"
+    assert period("48 hours") == "48 (FORTY-EIGHT) hours"
+    assert period("twenty-one days") == "21 (TWENTY-ONE) days"
+    assert period("please draft a notice in that manner") is None
+    assert period("15 days, failing which we will sue") is None
+
+
+def test_generic_deadline_is_never_pasted_in_raw():
+    from core import fixtures as F
+    c = dict(_generic(), gen_deadline="Within 15 days of receipt of the notice")
+    t = text("generic", c)
+    assert "within 15 (FIFTEEN) days from the date of receipt of this notice" in t
+    assert "Within 15 days" not in t and "within Within" not in t
+    c["gen_deadline"] = "as discussed with the dealer on the call"
+    assert "A deadline is a number and a unit" in blockers("generic", c)
+    assert "as discussed" not in text("generic", c)
+
+
+def _generic(**kw):
+    c = dict(noticee_type="Individual / sole proprietor", noticee_name="Mr. K. Raman",
+             firm_name="M/s Nilgiri Tyre Centre", noticee_address="12 Mettupalayam Road, Coimbatore – 641043",
+             gen_title="Return of equipment", gen_subject="Return of the Company's equipment",
+             gen_facts="The Company lent you two tyre changers under the Equipment Loan Agreement dated "
+                       "12.08.2023. The dealership was terminated on 30.11.2026.",
+             gen_demand="return the two tyre changers", gen_deadline="15 days",
+             gen_consequences="initiate appropriate legal proceedings", dealer_code="CEAT/S/CBE/0101",
+             mode="BY SPEED POST", notice_date="2026-12-16", signatory_name="Meena Marar",
+             signatory_desig="General Manager – Legal", authority_confirmed=True, prior="No")
+    c.update(kw)
+    return c
+
+
+def test_force_majeure_rule_facts_conclusion_and_sub_clauses():
+    from contract_fixtures import FM
+    c = dict(FM, fm_notice_days="10", fm_notice_clause="14.2", fm_def_clause="14.1",
+             fm_relief_clause="14.3", fm_mitigate_clause="14.4")
+    t = text("fm", c)
+    assert "Clause 14.2 of the Agreement requires notice to be given within 10 (TEN) days" in t
+    assert "This notice is therefore given within the time allowed by Clause 14.2." in t
+    assert "within the meaning of Clause 14.1" in t and "in terms of Clause 14.3" in t
+    assert "day(s)" not in t
+
+
+def test_force_majeure_table_matches_the_part_claimed():
+    from contract_fixtures import FM
+    t = text("fm", FM)
+    assert "Less: to be met from the Company's Halol plant |  |  | 120 |" in t
+    assert "Affected by the event (claimed) |  |  | 520 |" in t
+    assert "confined to the balance of 520 units" in t
+
+
+def test_the_force_majeure_clause_is_read_sub_clause_by_sub_clause():
+    from core import clauses as K
+    from core.extract import Doc
+    txt = ("14. Force Majeure\n14.1 “Force Majeure” means any event beyond the reasonable control of a Party.\n"
+           "14.2 The affected Party shall give written notice to the other Party within 10 (ten) days of the "
+           "occurrence of the event.\n14.3 The affected Party's obligations shall be suspended and the time "
+           "for performance extended.\n14.6 If the event continues for more than 60 (sixty) days, either "
+           "Party may terminate.\n15. Notices\n")
+    m = K.fm_map([Doc(name="a", kind="text", text=txt, digest="x")], "14")
+    assert m == {"definition": "14.1", "notice": "14.2", "notice_days": 10, "relief": "14.3", "continue": "14.6"}
+
+
+def test_interest_is_worked_out_to_the_notice_date():
+    c = dict(RECOVERY_FIXED, interest_from="from the due date of each invoice")
+    t = text("recovery", c)
+    assert "Days to 20.08.2026 | Interest (INR)" in t
+    assert "CEAT/CH/2026/0251 | 1,62,500 | 12.05.2026 | 100 | 3,562" in t
+    assert "The interest due as on 20.08.2026 is accordingly INR 13,930/-" in t
+
+
+def test_termination_interest_from_the_dates_of_credit_is_worked_out_in_the_schedule():
+    c = _hosted_termination(wind_down="pay the balance with interest at 12% per annum from the respective "
+                                      "dates of credit within 15 days")
+    t = text("termination", c)
+    assert "Days to 22.09.2026 | Interest (INR)" in t
+    assert re.search(r"Interest at 12% per annum on each sum, from its date to the date of this notice, "
+                     r"amounts to INR [\d,]+/-", t)
+
+
+def test_a_consumer_reply_names_the_act_and_the_provision():
+    t = text("consumer", CONSUMER_FIXED)
+    assert "is made under the Consumer Protection Act, 2019 (“the Act”)" in t
+    assert "Section 2(10) of the Act" in t
+
+
+def test_inspection_report_reference_is_not_stitched_in_as_the_finding():
+    c = dict(CONSUMER_FIXED, inspection="inspection Report No. TS/AH/2026/77 dated 14.05.2026 — impact damage")
+    t = text("consumer", c)
+    assert "found inspection" not in t
+    assert "Our Inspection Report No. TS/AH/2026/77 dated 14.05.2026 records impact damage" in t
+
+
+def test_the_supplied_our_records_does_not_appear():
+    body, _ = D.reply_voice("The supplied CEAT records show that the tyre was sold in 2024.")
+    assert "supplied our" not in body and body.startswith("Our records show that")
+
+
+def test_a_summary_does_not_reject_a_claim_partly_accepted():
+    c = dict(CONSUMER_FIXED, inspection="2 tyres impact damaged; 1 tyre accepted for pro-rata replacement")
+    t = text("consumer", c)
+    assert "it is accordingly not eligible" not in t and "The claim is accordingly not eligible" not in t
+    assert "items not accepted are accordingly not eligible" in t
+
+
+def test_no_dealer_code_once_the_dealership_has_ended():
+    t = text("termination", _hosted_termination())
+    assert "(Dealer Code: CEAT/S/HYD/0342)" not in t and "(Dealer Code CEAT/S/HYD/0342)" not in t
+    g = text("generic", _generic())
+    assert "Dealer Code" not in g
+
+
+def test_goods_held_are_the_companys_with_no_lien():
+    c = _generic(stock_held="2 tyre changers valued at INR 1,10,000 and 86 tyres of consignment stock "
+                            "valued at INR 4,12,000", stock_clause="9.2")
+    t = text("generic", c)
+    assert ("are, and remain, the property of the Company under Clause 9.2 of the Agreement: 2 tyre changers "
+            "valued at INR 1,10,000/-") in t
+    assert "and 86 tyres of consignment stock valued at INR 4,12,000/-" in t
+    assert "have no lien over them, nor any other right to retain them" in t
+
+
+def test_a_cap_in_the_papers_must_be_dealt_with_before_a_money_demand():
+    c = dict(RECOVERY_FIXED, cap_clause="Clause 16.2: The aggregate liability of either Party shall not "
+                                        "exceed the value of the order concerned.")
+    assert "may cap, limit, exclude or time-bar" in blockers("recovery", c)
+    c["cap_answer"] = "the clause limits damages, and this is a demand for the price of goods delivered"
+    assert "may cap" not in blockers("recovery", c)
+    t = text("recovery", c)
+    assert "The Company has considered Clause 16.2 of the Agreement, which provides that “The aggregate" in t
+    assert "That provision does not limit the present claim, because the clause limits damages" in t
+
+
+def test_no_self_help_and_registrations_in_capitals_and_no_day_s():
+    t = C.slips("failing which we will take steps to take back possession of the equipment at mh12ab1234 "
+                "within 4 day(s)")
+    assert "take back possession" not in t
+    assert "initiate appropriate legal proceedings for recovery of possession of the equipment" in t
+    assert "MH12AB1234" in t and "4 days" in t and "day(s)" not in t
+
+
+def test_the_second_of_two_periods_takes_the_standard_default():
+    c = _sandhu(cnd_cease_by="48 (FORTY-EIGHT) hours", cnd_undertaking="")
+    t = text("cnd", c)
+    assert "within 7 (SEVEN) days from the date of receipt of this notice" in t
+    assert "[●" not in t.split("Yours faithfully")[0] or "period for the undertaking" not in t
+
+
+def test_an_instruction_clears_a_blocker_and_stays_as_a_note():
+    c = dict(RECOVERY_FIXED, cap_clause="Clause 16.2: The aggregate liability of either Party shall not "
+                                        "exceed the value of the order concerned.")
+    c["_narrative"] = "Clause 16.2 does not apply to the price of goods — proceed."
+    r = validate("recovery", copy.deepcopy(c))
+    assert not any("may cap" in b for b in r.blockers)
+    assert any("Cleared on your instruction" in f for _, f in r.flags)
+
+
+def test_an_override_typed_under_a_blocker_clears_it():
+    from core import instructions as INS
+    c = dict(RECOVERY_FIXED, cap_clause="Clause 16.2: The aggregate liability shall not exceed INR 1,00,000.")
+    b = next(x for x in validate("recovery", copy.deepcopy(c)).blockers if "may cap" in x)
+    c["_overrides"] = {INS.bkey(b): "Proceed — legal has confirmed the cap does not reach unpaid price"}
+    assert validate("recovery", copy.deepcopy(c)).ok
+
+
+def test_every_instruction_is_reported_back_never_dropped():
+    c = dict(RECOVERY_FIXED, _narrative="Demand interest at 8% from the due date. Mention the meeting at "
+                                        "Ludhiana on 14.07.2026 where the dealer admitted the dues.")
+    fl = flags("recovery", c)
+    assert "Instruction applied: “Demand interest at 8% from the due date.”" in fl
+    assert "Your instruction “Mention the meeting at Ludhiana on 14.07.2026" in fl and "does not reflect it" in fl
+
+
+def test_a_fact_with_despite_does_not_clear_a_check():
+    from core import instructions as INS
+    assert not INS.clears("Despite reminders dated 30.06.2026 the dealer has not paid.",
+                          "The reminder of 30.06.2026 is after the due date.")
+
+
+def test_the_letterhead_has_no_line_and_the_footer_no_running_title():
+    import io, docx as _docx
+    d = _docx.Document(io.BytesIO(D.to_docx("recovery", copy.deepcopy(RECOVERY_FIXED))))
+    assert not d.element.body.xpath(".//*[local-name()='pBdr']")
+    foot = " ".join(p.text for p in d.sections[0].footer.paragraphs)
+    assert "Demand notice" not in foot and "—" not in foot and "Page" in foot
+
+
+# ---- round two, recheck: what the second pass over the drafts found -----------
+
+def test_entrusted_goods_are_breach_of_trust_not_never_intended_to_pay():
+    r = dict(RECOVERY_FIXED, dishonest_facts="the 86 tyres were consignment stock held for the Company, "
+                                             "and were sold and the proceeds kept")
+    t = text("recovery", r)
+    assert "dishonestly misappropriated, or converted to your own use, the Said Materials entrusted to you" in t
+    assert "never intended to pay" not in t and "318(4)" not in t         # no deceit at the outset pleaded
+    r["dishonest_facts"] += "; you had falsely represented that you held a bonded godown"
+    t = text("recovery", r)
+    assert "Section 316(2)" in t and "Section 318(4) of the said Sanhita" in t
+
+
+def test_interest_from_the_invoice_dates_or_a_stated_date_is_worked_out():
+    t = text("recovery", dict(RECOVERY_FIXED, interest_from="from the date of each invoice"))
+    assert "The interest at 8% per annum from the date of each invoice, worked out" in t
+    t = text("recovery", dict(RECOVERY_FIXED, interest_from="01.07.2026"))
+    assert "from 01.07.2026, worked out to the date of this notice" in t
+    fl = flags("recovery", dict(RECOVERY_FIXED, interest_from="last Diwali"))
+    assert "could not be turned into a date" in fl
+    fl = flags("recovery", dict(RECOVERY_FIXED, interest_from=""))
+    assert fl.count("start date") == 1                         # said once, not twice
+
+
+def test_a_period_given_in_the_instructions_is_applied():
+    c = dict(BREACH_FIXED, cure_period="as discussed on the call", _narrative="Give them 7 days to cure the breach.")
+    r = validate("breach", c)
+    assert r.ok and c["cure_period"] == "7 (SEVEN) days"
+    assert any("‘Cure period’ set to 7 (SEVEN) days" in f for _, f in r.flags)
+    assert "within 7 (SEVEN) days from the date of receipt of this notice" in text("breach", c)
+    c = dict(BREACH_FIXED, _narrative="Give them 7 days to cure the breach.")
+    validate("breach", c)
+    assert c["cure_period"] == "15 (FIFTEEN) days"              # a proper answer is never replaced
+    c = _sandhu(cnd_cease_by="", cnd_undertaking="",
+                _narrative="They must stop within 48 hours and give a written undertaking within 7 days.")
+    validate("cnd", c)
+    assert (c["cnd_cease_by"], c["cnd_undertaking"]) == ("48 (FORTY-EIGHT) hours", "7 (SEVEN) days")
+
+
+def test_a_period_typed_under_its_blocker_is_applied():
+    from core import instructions as INS
+    c = dict(BREACH_FIXED, cure_period="as discussed on the call")
+    bs = validate("breach", copy.deepcopy(c)).blockers
+    c["_overrides"] = {INS.bkey(b): "Go ahead anyway, the dealer agreed 10 days on the call." for b in bs}
+    r = validate("breach", c)
+    assert r.ok and not r.blanks and c["cure_period"] == "10 (TEN) days"
+
+
+def test_a_loss_entered_as_dues_is_still_called_a_loss():
+    c = _konark(dues="340000", breach_facts="The policy lapsed on 2026-10-31 and the Company has suffered a loss "
+                                            "of INR 3,40,000 on tyres damaged while uninsured.")
+    c.pop("amount", None)
+    t = text("breach", c)
+    assert "for loss caused by the breach" in t and "being the dues outstanding" not in t
+
+
+def test_no_follow_ups_are_asserted_that_are_not_on_record():
+    t = text("breach", _konark())
+    assert "Despite the Company's follow-ups" not in t and "The breach subsists." in t
+
+
+def test_self_help_after_and_keeps_the_sentence_whole():
+    t = C.slips("the Company shall be constrained to terminate the Agreement and we will take steps to take "
+                "back possession of the stock")
+    assert "terminate the Agreement and initiate appropriate legal proceedings for recovery of possession" in t
+
+
+def test_one_late_cheque_and_one_invoice_read_in_the_singular():
+    c = _s138(notice_date="2026-12-16", amount="685000",
+              cheques=[_chq("772110", "300000", "2026-08-25"), _chq("772131", "385000", "2026-11-20")],
+              invoices=[dict(no="INV/1", date="2026-08-01", amt="685000")])
+    t = text("s138", c)
+    assert "concerns the dishonoured cheque set out below, for INR 3,85,000/-." in t
+    assert "also issued against the said invoice," in t
+    assert "returned unpaid vide bank memo dated 25.08.2026, is not the subject" in t
+    assert "against the invoice set out above" in t
+
+
+def test_none_in_the_instructions_is_applied_or_contradicted():
+    from core import instructions as INS
+
+    class R:
+        flags = []
+    INS.ledger({"_narrative": "Prior notices: None sent to this dealer"}, "The Company supplied goods.", R)
+    assert "nothing to include" in R.flags[-1][1]
+    INS.ledger({"_narrative": "No interest is to be claimed."}, "Interest at 8% is claimed.", R)
+    assert R.flags[-1][0] == "warn" and "says there is none" in R.flags[-1][1]
+
+
+def test_the_act_paragraph_says_no_more_than_is_so():
+    t = D.governing_act_para({}, "Inspection executed on 03.08.2026; wear normal")
+    assert "is in substance a claim under the Consumer Protection Act, 2019" in t
+    assert "lies only" not in t and "inspection having found" not in t        # "executed" is not a cut
+    t = D.governing_act_para({}, "manufacturing defect found in one tyre, replacement offered", part=True)
+    assert "Save as to the items the Company has accepted, no such defect" in t
+
+
+def test_the_consequences_clause_is_not_mistaken_for_the_obligation():
+    c = dict(BREACH_FIXED, consequences="terminate the Agreement under Clause 19 and proceed under Clause 21")
+    assert "The facts rely on Clause(s) 19" not in flags("breach", c)
+
+
+def test_non_renewal_uses_the_template_wording_without_a_drift_note():
+    from contract_fixtures import REN
+    c = dict(REN, intent="Do not renew")
+    t = text("renewal", c)
+    assert "does NOT intend to renew the Agreement, which shall accordingly stand expired by efflux of time" in t
+    assert "expired/terminated" not in t
+    assert "Template drift" not in flags("renewal", c)
+
+
+# ---- round two, independent review: each finding pinned -----------------------
+
+def test_a_no_answer_is_never_printed_as_fact():
+    for v in ("No", "No such facts", "No, ordinary default", "None known", "N/A"):
+        t = text("recovery", dict(RECOVERY_FIXED, dishonest_facts=v))
+        assert "318(4)" not in t and "civil as well as criminal" not in t and "These facts show" not in t
+        assert not blockers("recovery", dict(RECOVERY_FIXED, dishonest_facts=v))
+    assert "property of the Company" not in text("generic", _generic(stock_held="No"))
+    c = dict(RECOVERY_FIXED, cap_clause="Clause 16.2: The aggregate liability shall not exceed INR 1,00,000.",
+             cap_answer="N/A")
+    assert "may cap" in blockers("recovery", c) and "because N/A" not in text("recovery", c)
+    assert "to N/A" not in text("breach", _konark(cure_steps="N/A"))
+
+
+def test_a_fact_sharing_a_number_or_date_does_not_clear_a_statutory_check():
+    from core import fixtures as F
+    c = dict(F.S138_FIXED, notice_date="2026-08-25")
+    assert validate("s138", copy.deepcopy(c)).blockers
+    for s in ("Go ahead and give them 30 days to pay.",
+              "We are aware the dealer shifted premises on 20.06.2026.",
+              "The dealer deliberately stopped answering calls after the cheque 004512 bounced."):
+        assert validate("s138", dict(copy.deepcopy(c), _narrative=s)).blockers, s
+
+
+def test_a_note_under_a_check_must_say_go_ahead():
+    from core import fixtures as F, instructions as INS
+    c = dict(F.S138_FIXED, notice_date="2026-08-25")
+    b = validate("s138", copy.deepcopy(c)).blockers[0]
+    for txt in ("Do not proceed — wait for legal", "why is this blocked?", "no"):
+        r = validate("s138", dict(copy.deepcopy(c), _overrides={INS.bkey(b): txt}))
+        assert not r.ok and any("does not say to go ahead" in f for _, f in r.flags), txt
+    r = validate("s138", dict(copy.deepcopy(c), _overrides={INS.bkey(b): "Proceed: legal accepts the risk"}))
+    assert r.ok and r.cleared and r.cleared[0][0] == b
+
+
+def test_the_breach_sum_is_the_stated_total_not_the_last_invoice():
+    t = text("breach", BREACH_FIXED)
+    assert "outstanding dues of INR 7,90,500/-" in t and "INR 1,94,000/- (Rupees" not in t
+    c = dict(BREACH_FIXED, breach_facts="invoice A outstanding INR 1,00,000\ninvoice B outstanding INR 2,00,000")
+    assert "outstanding sum of INR" not in text("breach", c)
+
+
+def test_cheque_numbers_in_a_list_stay_numbers():
+    t = C.slips("The sum of INR 4,00,000/- covered by cheque nos. 772110 and 772120, also issued")
+    assert "cheque nos. 772110 and 772120" in t
+    assert not C.lint("The sum of INR 4,00,000/- covered by cheque nos. 772110 and 772120.")
+
+
+def test_the_cure_is_read_from_what_the_words_mean():
+    t = text("breach", _konark(obligation="The Dealer shall adhere to the Company's pricing policy.",
+                               breach_facts="The Dealer sold below the minimum price.", amount="", schedule=[]))
+    assert "insurance cover" not in t
+    t = text("breach", _konark(obligation="The Dealer shall sell the Products only within the assigned territory.",
+                               breach_facts="The Dealer sold 400 tyres in Pune.", amount="", schedule=[]))
+    assert "sub-contracting" not in t and "confine your sales to the territory" in t
+    t = text("breach", _konark(obligation="The Transporter shall maintain a goods-in-transit policy and pay the "
+                                          "premium on time.", dues="4120000", amount=""))
+    assert "default in payment" not in t and "for loss caused by the breach" in t
+
+
+def test_the_agreement_is_read_clause_by_clause():
+    from core import clauses as K
+    from core.extract import Doc
+    agr = ("7.1 Payment must be made within 30 days of the date of each invoice.\n7.2 The credit limit of the "
+           "Dealer shall not exceed INR 10,00,000 at any time.\n16. Limitation of Liability\n16.1 Neither Party "
+           "shall be liable for any indirect or consequential loss.\n16.2 The aggregate liability of either Party "
+           "under this Agreement\nshall not exceed the value of the order concerned.\n9.1 Title to the Products "
+           "shall vest in the Dealer upon delivery.\n")
+    d = [Doc(name="a", kind="text", text=agr, digest="x")]
+    lim = K.limits(d)
+    assert lim[0] == ("16.2", "The aggregate liability of either Party under this Agreement shall not exceed the "
+                              "value of the order concerned.")
+    assert not any(c in ("7.1", "7.2", "16") for c, _ in lim)
+    assert K.title_clause(d) is None
+
+
+def test_a_refused_claim_is_not_read_as_accepted():
+    assert not D.part_accepted({}, "impact damage; claim not accepted")
+    assert not D.part_accepted({}, "cut on the sidewall, not covered; no pro-rata allowed")
+    assert D.part_accepted({}, "1 tyre accepted for pro-rata replacement; 2 rejected")
+
+
+def test_a_late_force_majeure_notice_does_not_state_its_own_lateness():
+    from contract_fixtures import FM
+    c = dict(FM, fm_notice_days="10", fm_notice_clause="14.2", notice_date="2026-08-25")
+    assert "requires notice to be given within" not in text("fm", c)
+    assert any(s == "crit" and f.startswith("LATE:") for s, f in validate("fm", copy.deepcopy(c)).flags)
+
+
+def test_suspended_despatch_is_not_stock_met():
+    from contract_fixtures import FM
+    c = dict(FM, mitigation="despatch of 400 units from the Nashik plant is suspended until the water recedes")
+    assert "will be met from" not in text("fm", c)
+
+
+def test_visiting_to_collect_is_a_request_not_self_help():
+    assert C.slips("permit the Company's representatives to visit your premises and collect the display material") \
+        == "permit the Company's representatives to visit your premises and collect the display material"
+    assert "take back possession" in C.slips("You shall allow the Company to take back possession of the stock.")
+    assert C.slips("The Company will enter your premises and seize the stock.") == \
+        "The Company will initiate appropriate legal proceedings to recover the stock."
+    assert C.slips("registered as 12 of 2026") == "registered as 12 of 2026"
+
+
+def test_a_period_is_taken_only_where_the_sentence_ties_it_to_the_field():
+    from core import instructions as INS
+    c = {"_narrative": "The breach was not remedied for 3 months despite reminders; give them 15 days to cure."}
+    INS.apply_periods("breach", c)
+    assert c["cure_period"] == "15 (FIFTEEN) days"
+    c = {"_narrative": "The credit was 30 days from invoice."}
+    INS.apply_periods("generic", c)
+    assert "gen_deadline" not in c
+
+
+def test_a_reply_denying_cheating_is_not_flagged_as_alleging_it():
+    c = copy.deepcopy(CONSUMER_FIXED)
+    c["paras"] = list(c.get("paras") or []) + [dict(n="9", stance="Deny",
+                                                    text="It is denied that the Company cheated your client.")]
+    assert "alleges a criminal offence" not in flags("consumer", c)
+
+
+def test_facts_are_not_read_as_leave_out_instructions():
+    from core import instructions as INS
+
+    class R:
+        flags = []
+    INS.ledger({"_narrative": "The dealer never paid invoice CEAT/CH/2026/0251."},
+               "Invoice CEAT/CH/2026/0251 is unpaid.", R)
+    assert "asked for something to be left out" not in R.flags[-1][1]
+    assert INS.sentences("Demand only the balance after cheque No. 772110 was returned.") == \
+        ["Demand only the balance after cheque No. 772110 was returned."]
+
+
+def test_the_stated_credit_period_is_used_throughout():
+    c = dict(RECOVERY_FIXED, interest_from="from the due date of each invoice",
+             relationship="Appointed as an authorised CEAT dealer on 01.04.2022, purchasing Goods on credit with "
+                          "payment due within 45 days from the date of each invoice.")
+    t = text("recovery", c)
+    assert "assurance of payment within 45 (forty-five) days" in t and "within 30 days from the date of invoice" not in t
+    assert "(45 days from its date, as stated above)" in t
+
+
+def test_clear_and_calendar_days_are_kept_as_said():
+    from core.normalise import period
+    assert period("7 clear days") == "7 (SEVEN) clear days"
+    assert period("15 calendar days") == "15 (FIFTEEN) calendar days"
+    assert D.undertaking_default("7 (SEVEN) working days") == "15 (FIFTEEN) days"

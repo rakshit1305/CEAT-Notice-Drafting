@@ -16,7 +16,7 @@ class Q:
     id: str
     ask: str
     fills: list[str]                     # field keys this answer supplies
-    kind: str = "textarea"               # textarea | text | date | choice | chips | table
+    kind: str = "textarea"               # textarea | text | date | choice | chips | table | period
     hint: str = ""
     ph: str = ""
     options: list = field(default_factory=list)
@@ -102,6 +102,14 @@ LABELS = {
     "gen_deadline": "Deadline", "gen_consequences": "Consequences", "gen_title": "Notice title",
     "price_working": "Working of the revision", "our_ref": "Our reference no.",
     "enclosures": "Enclosures",
+    "dishonest_facts": "Facts showing a dishonest intention from the start",
+    "cure_steps": "What must be done to cure it",
+    "fm_notice_clause": "Sub-clause requiring the notice", "fm_notice_days": "Days allowed for the notice",
+    "fm_def_clause": "Sub-clause defining force majeure", "fm_relief_clause": "Sub-clause suspending performance",
+    "fm_mitigate_clause": "Sub-clause on mitigation", "fm_continue_clause": "Sub-clause on termination",
+    "cap_clause": "Provision limiting the claim", "cap_answer": "Why it does not limit this claim",
+    "stock_held": "Company's goods held by them (quantity and value)",
+    "stock_clause": "Clause keeping the goods the Company's",
 }
 
 # What each field MEANS. The model used to receive bare keys such as
@@ -126,6 +134,13 @@ FIELD_HELP = {
     "part_paid_date": "date of that part-payment",
     "as_on_date": "the date the outstanding balance is stated as on",
     "interest_from": "when interest starts, e.g. 'from the due date of each invoice'",
+    "stock_held": "goods that remain CEAT's property but are in the noticee's hands — consignment stock, "
+                  "equipment on loan, display material — with the quantity and the value, e.g. '86 tyres of "
+                  "consignment stock valued at INR 4,12,000 and 2 tyre changers valued at INR 1,10,000'",
+    "dishonest_facts": "ONLY concrete facts showing the noticee meant not to pay when the goods were "
+                       "obtained or the cheque was given (a cheque drawn on an account already closed, "
+                       "orders placed while the business was being shut). Never mere non-payment or a "
+                       "bounced cheque. Leave empty in the ordinary case",
     "client_name": "consumer reply: the CONSUMER on whose behalf the incoming notice was sent — the "
                    "advocate's client. NEVER CEAT Limited, which is the recipient of that notice",
     "client_relation": "consumer reply: how the consumer describes himself/herself, e.g. 'owner of "
@@ -360,6 +375,13 @@ QUESTIONS: dict[str, list[Q]] = {
                "it bounced — never the invoice total. State any payment as an amount and a date.",
           ph="e.g. no part-payments; INR 7,50,400 demanded in full. "
              "Or: INR 50,000 received on 25.06.2026; balance INR 7,00,400 demanded."),
+        Q("crime", "Do the facts show they never meant to pay? Only if so — what are those facts?",
+          ["dishonest_facts"],
+          hint="Leave blank in the ordinary case. Goods sold on credit are not held in trust, and "
+               "non-payment alone does not show a dishonest plan at the start, so the notice cites no "
+               "criminal section (BNS 316(2)/318(4)) unless the facts written here support it.",
+          ph="e.g. the cheque was drawn on an account closed on 02.04.2026, two months before it was "
+             "issued; orders worth INR 9 lakh were placed in the week the shop was shut"),
         _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "recovery": _PARTY + [
@@ -384,6 +406,25 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("tax", "Is the outstanding tax-inclusive? If so, the principal and the GST split.",
           ["principal", "tax"],
           ph="e.g. principal INR 7,13,686.44 and GST INR 1,28,463.56 — leave blank to omit the paragraph"),
+        Q("crime", "Do the facts show they never meant to pay? Only if so — what are those facts?",
+          ["dishonest_facts"],
+          hint="Leave blank in the ordinary case. Goods sold on credit are not held in trust, and "
+               "non-payment alone does not show a dishonest plan at the start, so the notice cites no "
+               "criminal section (BNS 316(2)/318(4)) unless the facts written here support it.",
+          ph="e.g. the cheque was drawn on an account closed on 02.04.2026, two months before it was "
+             "issued; orders worth INR 9 lakh were placed in the week the shop was shut"),
+        Q("stock", "Is any of CEAT's stock or equipment with them that remains CEAT's property? Quantity and value.",
+          ["stock_held"],
+          hint="Consignment stock, equipment on loan, display units. The notice says they are the Company's "
+               "property, gives the quantity and value, and records that the holder has no lien over them.",
+          ph="e.g. 86 tyres of consignment stock valued at INR 4,12,000; 2 tyre changers valued at INR 1,10,000"),
+        Q("cap", "The papers limit, cap, exclude or time-bar the claim — why does that not limit this "
+          "demand?", ["cap_answer"], when=lambda c: bool(str(c.get("cap_clause") or "").strip()),
+          hint="A money demand that ignores a cap in the agreement hands the other side its defence. "
+               "The provision found is shown below; the notice states it and says why it does not apply. "
+               "If it does apply, reduce the demand to the cap and say so here.",
+          ph="e.g. Clause 16.2 caps damages for delay; this is a demand for the price of goods "
+             "delivered, which the clause does not reach"),
         _DISCOUNT, _JUR_RECOVERY, _PRIOR, _PRIOR_DET] + _SEND,
 
     "consumer": [
@@ -436,11 +477,29 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("facts", "What actually happened — the factual particulars of the breach?",
           ["breach_facts"], attach=True,
           ph="e.g. no orders since 14.02.2026 and January invoices unpaid despite reminders"),
+        Q("cure_how", "What must they do to cure it?", ["cure_steps"],
+          hint="What undoes the breach — not money, unless the breach is non-payment. Money owed is "
+               "claimed separately and labelled as such. Left blank, the cure is worked out from the "
+               "obligation (e.g. take out the policy and produce it; stop the sub-contracting).",
+          ph="e.g. take out the transit insurance policy and produce a copy; terminate the "
+             "sub-contract with Ganesh Logistics and confirm it in writing"),
         Q("cure", "How long should they get to cure it?", ["cure_period"], kind="chips",
           options=[("7 (SEVEN) days", "7 days"), ("15 (FIFTEEN) days", "15 days"),
                    ("30 (THIRTY) days", "30 days")]),
         Q("conseq", "What happens if they don't?", ["consequences"],
           ph="e.g. terminate the Agreement and initiate proceedings for recovery of dues and losses"),
+        Q("stock", "Is any of CEAT's stock or equipment with them that remains CEAT's property? Quantity and value.",
+          ["stock_held"],
+          hint="Consignment stock, equipment on loan, display units. The notice says they are the Company's "
+               "property, gives the quantity and value, and records that the holder has no lien over them.",
+          ph="e.g. 86 tyres of consignment stock valued at INR 4,12,000; 2 tyre changers valued at INR 1,10,000"),
+        Q("cap", "The papers limit, cap, exclude or time-bar the claim — why does that not limit this "
+          "demand?", ["cap_answer"], when=lambda c: bool(str(c.get("cap_clause") or "").strip()),
+          hint="A money demand that ignores a cap in the agreement hands the other side its defence. "
+               "The provision found is shown below; the notice states it and says why it does not apply. "
+               "If it does apply, reduce the demand to the cap and say so here.",
+          ph="e.g. Clause 16.2 caps damages for delay; this is a demand for the price of goods "
+             "delivered, which the clause does not reach"),
         _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "termination": _PARTY + [
@@ -472,6 +531,18 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. security deposit of INR 1,00,000 held"),
         Q("wind", "What must they do on the way out — dues, stock, signage?", ["wind_down", "dues"],
           ph="e.g. clear dues of INR 3,20,000, return Company property and stock, cease use of CEAT marks"),
+        Q("stock", "Is any of CEAT's stock or equipment with them that remains CEAT's property? Quantity and value.",
+          ["stock_held"],
+          hint="Consignment stock, equipment on loan, display units. The notice says they are the Company's "
+               "property, gives the quantity and value, and records that the holder has no lien over them.",
+          ph="e.g. 86 tyres of consignment stock valued at INR 4,12,000; 2 tyre changers valued at INR 1,10,000"),
+        Q("cap", "The papers limit, cap, exclude or time-bar the claim — why does that not limit this "
+          "demand?", ["cap_answer"], when=lambda c: bool(str(c.get("cap_clause") or "").strip()),
+          hint="A money demand that ignores a cap in the agreement hands the other side its defence. "
+               "The provision found is shown below; the notice states it and says why it does not apply. "
+               "If it does apply, reduce the demand to the cap and say so here.",
+          ph="e.g. Clause 16.2 caps damages for delay; this is a demand for the price of goods "
+             "delivered, which the clause does not reach"),
         _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 
     "renewal": _PARTY + [
@@ -497,6 +568,12 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. Supply Agreement dated 11.09.2024; force majeure at Clause 14"),
         Q("event", "What happened, and when did it start?", ["fm_event", "fm_date"], attach=True,
           ph="e.g. flooding at the Nashik facility from 10.08.2026 following an evacuation order"),
+        Q("fm_notice", "Which sub-clause requires the notice to be given?", ["fm_notice_clause"],
+          kind="text", hint="Read from the agreement when it is attached. The notice cites it, says "
+                            "what it allows and concludes whether this notice is in time.",
+          ph="e.g. 14.2"),
+        Q("fm_ndays", "Within how many days of the event must the notice be given?", ["fm_notice_days"],
+          kind="text", ph="e.g. 10"),
         Q("impact", "What can't be performed, for how long, and what is being done about it?",
           ["affected", "impact", "mitigation"],
           ph="e.g. despatches suspended; 6–8 weeks; production shifting to Halol"),
@@ -589,10 +666,23 @@ QUESTIONS: dict[str, list[Q]] = {
         Q("demand", "What does the Company require them to do?", ["gen_demand"], rows=4,
           hint="One requirement per line.",
           ph="e.g. pay INR 4,20,000\nreturn the Company's display material\nconfirm in writing"),
-        Q("deadline", "By when?", ["gen_deadline"], kind="text",
-          ph="e.g. 15 (FIFTEEN) days, or a date"),
+        Q("deadline", "Within how long of receiving the notice?", ["gen_deadline"], kind="period",
+          hint="A number and a unit only. The notice says “within … from the date of receipt of this "
+               "notice” itself."),
         Q("conseq", "And if they don't?", ["gen_consequences"], rows=3,
           ph="e.g. initiate appropriate legal proceedings for recovery of the said sum"),
+        Q("stock", "Is any of CEAT's stock or equipment with them that remains CEAT's property? Quantity and value.",
+          ["stock_held"],
+          hint="Consignment stock, equipment on loan, display units. The notice says they are the Company's "
+               "property, gives the quantity and value, and records that the holder has no lien over them.",
+          ph="e.g. 86 tyres of consignment stock valued at INR 4,12,000; 2 tyre changers valued at INR 1,10,000"),
+        Q("cap", "The papers limit, cap, exclude or time-bar the claim — why does that not limit this "
+          "demand?", ["cap_answer"], when=lambda c: bool(str(c.get("cap_clause") or "").strip()),
+          hint="A money demand that ignores a cap in the agreement hands the other side its defence. "
+               "The provision found is shown below; the notice states it and says why it does not apply. "
+               "If it does apply, reduce the demand to the cap and say so here.",
+          ph="e.g. Clause 16.2 caps damages for delay; this is a demand for the price of goods "
+             "delivered, which the clause does not reach"),
         _JUR, _PRIOR, _PRIOR_DET] + _SEND,
 }
 
@@ -702,6 +792,7 @@ def drop_late_cheques(case: dict) -> tuple[dict, list[str]]:
         if tot:
             out["amount"] = f"{tot:.2f}".rstrip("0").rstrip(".")
     out["_late_cheques"] = [str(c.get("no") or "").strip() for c, _ in gone]
+    out["_late_rows"] = [dict(c, _memo=m.isoformat()) for c, m in gone]
     lines = [f"cheque {str(c.get('no') or '').strip() or '(no number)'} — bank memo dated {fmt_date(m)}, "
              f"{(nd - m).days} days before the notice date" for c, m in gone]
     return out, lines

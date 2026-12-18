@@ -147,7 +147,7 @@ _MONEY_CUE = re.compile(r"(?i)\b(?:total|value|amount|sum|price|cost|charges?|fe
                         r"invoice\s+value|worth|consideration)\b")
 _NOT_MONEY_AFTER = re.compile(r"(?i)^\s*(?:kilomet|kms?\b|km\b|tyres?\b|units?\b|nos\b|pcs\b|days?\b|hrs?\b|hours?\b|"
                               r"months?\b|years?\b|kg\b|litres?\b|%|per\s+cent)")
-_KEEP_BEFORE = re.compile(r"(?i)(?:\bno\.?|\bnumber|#|\bplot|\bpin(?:\s*code)?|\bcode|\bref\.?|\bdated|\bpolicy)\s*[:\-]?\s*$")
+_KEEP_BEFORE = re.compile(r"(?i)(?:\bnos?\.?|\bnumbers?|\bcheques?\s+(?:nos?\.?\s+)?[\d\s,]*(?:and|,)|#|\bplot|\bpin(?:\s*code)?|\bcode|\bref\.?|\bdated|\bpolicy)\s*[:\-]?\s*$")
 
 
 def _figures_near_money(t: str) -> str:
@@ -183,6 +183,55 @@ _DOUBLED = re.compile(r"\b((?:[A-Z][\w.]*\s+){0,3}(?:Advocates?|Solicitors?|Dire
                       r"Manager|Counsel|Officer|Head|Signatory))(?:,\s*\1\b)+")
 
 
+# "4 day(s)" — a template's hedge left in a notice. A count is known: say it.
+_UNIT_S = re.compile(r"\b(\d+)\s+(day|week|month|hour|year)\(s\)", re.I)
+# Indian vehicle registrations, by state code: "mh12ab1234" / "Gj-01-rk-4567".
+_STATES = ("AN|AP|AR|AS|BR|CG|CH|DD|DL|DN|GA|GJ|HP|HR|JH|JK|KA|KL|LA|LD|MH|ML|MN|MP|MZ|NL|OD|OR|PB|PY|RJ|"
+           "SK|TN|TR|TS|UK|UP|WB")
+_REG = re.compile(rf"\b((?:{_STATES}))([ -]?)(\d{{1,2}})\2(?!(?:of|in|on|to|at|by|or|an|as|is|it|no|if|and|for|the|per)\b)"
+                  rf"([A-Z]{{1,3}})\2(\d{{4}})\b", re.I)
+# Self-help: CEAT does not take goods back by itself. A business intention
+# ("we will take steps to take back possession") is said as the law has it.
+_SELF_HELP = (
+    # "…constrained to terminate the Agreement and we will take back possession of…":
+    # after "and" the subject is already the Company, so the verb follows on.
+    (re.compile(r"(?i)\band\s+(?:the\s+company|we)\s+(?:will|shall|may|would)\s+(?:be\s+constrained\s+to\s+)?"
+                r"(?:take\s+(?:all\s+)?(?:necessary\s+|appropriate\s+)?steps\s+to\s+)?(?:take\s+back|"
+                r"repossess|re-?possess|seize|lift|forcibly\s+(?:take|remove|recover))\s+(?:the\s+)?"
+                r"(?:physical\s+)?possession\s+of\b"),
+     "and initiate appropriate legal proceedings for recovery of possession of"),
+    (re.compile(r"(?i)\b(?:the\s+company|we)\s+(?:will|shall|may|would)\s+(?:be\s+constrained\s+to\s+)?"
+                r"(?:take\s+(?:all\s+)?(?:necessary\s+|appropriate\s+)?steps\s+to\s+)?(?:take\s+back|"
+                r"repossess|re-?possess|seize|lift|forcibly\s+(?:take|remove|recover))\s+(?:the\s+)?"
+                r"(?:physical\s+)?possession\s+of\b"),
+     "the Company shall initiate appropriate legal proceedings for recovery of possession of"),
+    (re.compile(r"(?i)\btake\s+(?:all\s+)?(?:necessary\s+|appropriate\s+)?steps\s+to\s+(?:take\s+back|"
+                r"repossess|re-?possess|seize)\s+(?:the\s+)?(?:physical\s+)?possession\s+of\b"),
+     "initiate appropriate legal proceedings for recovery of possession of"),
+    (re.compile(r"(?i)\b(?:take\s+back|repossess|re-?possess|seize)\s+(?:the\s+)?(?:physical\s+)?possession\s+of\b"),
+     "recover, through appropriate legal proceedings, possession of"),
+    # Entering to take goods is a threat; visiting to collect them is a request.
+    (re.compile(r"(?i)\b(?:forcibly\s+)?enter\s+(?:upon\s+)?your\s+(?:premises|shop|godown|showroom)\s+(?:and|to)\s+"
+                r"(?:remove|take\s+away|lift|seize)\b"),
+     "initiate appropriate legal proceedings to recover"),
+)
+
+
+# "Allow the Company to take back possession", "hand over … and permit the
+# Company to lift the stock": the other side is asked to give the goods back.
+# That is a request, not self-help, and is left as written.
+_CONSENT = re.compile(r"(?i)\b(?:permit|allow|enable|let|facilitate|co-?operate|hand\s+over|return|deliver)\b")
+
+
+def no_self_help(t: str) -> str:
+    for rx, rep in _SELF_HELP:
+        def _sub(m, rep=rep):
+            start = max(t.rfind(".", 0, m.start()), t.rfind(";", 0, m.start())) + 1
+            return m.group(0) if _CONSENT.search(t[start:m.start()]) else rep
+        t = rx.sub(_sub, t)
+    return t
+
+
 def slips(t: str, table: bool = False) -> str:
     """The last pass over every paragraph and table cell of a notice.
 
@@ -191,8 +240,12 @@ def slips(t: str, table: bool = False) -> str:
     Advocate". Table cells keep their bare figures: the column says INR."""
     t = house_dates(str(t or ""))
     t = _MS.sub("M/s", t)
+    t = _UNIT_S.sub(lambda m: f"{m.group(1)} {m.group(2).lower()}" + ("" if m.group(1) == "1" else "s"), t)
+    t = _REG.sub(lambda m: (m.group(1) + m.group(2) + m.group(3) + m.group(2) + m.group(4) + m.group(2)
+                            + m.group(5)).upper(), t)
     if table:
         return t
+    t = no_self_help(t)
     # "rubber/raw-material": shorthand from a note. Only a hyphenated compound
     # after the slash — "amount/relief" and "was/were" are the approved
     # templates' own wording and stay.
@@ -475,6 +528,22 @@ def fit_breach_facts(raw, case, tpl: str | None) -> tuple[str, str]:
     if t.lower().startswith("that "):
         t = t[5:]
     mode = (f or {}).get("mode") or shape(t)
+    # The facts already say "despite reminders…": a second "Despite the
+    # Company's follow-ups" made the paragraph say it twice.
+    # And with no follow-up on record, the notice must not assert one.
+    followed = (re.search(r"(?i)\bremind\w*|\bfollow(?:ed)?[- ]?ups?\b|\bfollowed\s+up\b|\bcalled\s+upon\b|"
+                          r"\b(?:requested|asked|written\s+to|wrote\s+to)\s+you\b|"
+                          r"\b(?:our|the\s+Company's|CEAT's)\s+(?:letters?|e-?mails?|notices?)\b|"
+                          r"\b(?:letters?|e-?mails?)\s+(?:dated\s+\S+\s+)?(?:sent\s+)?(?:to|addressed\s+to)\s+you\b", t)
+                or str((case or {}).get("prior") or "").lower().startswith("y"))
+    if re.search(r"(?i)\bdespite\b", t) or not followed:
+        base = base.replace("Despite the Company's follow-ups, the breach subsists.", "The breach subsists.")
+    # "a sum of INR 7,90,500 stands outstanding…" is already a sentence: "there
+    # has been" in front of it printed "there has been a sum … stands outstanding".
+    if mode == "noun" and re.search(r"(?i)\b(?:stands?|remains?|is|are|was|were|has|have|had|lies|lie)\b"
+                                    r"\s+(?:still\s+)?(?:outstanding|unpaid|due|pending|not|been|lapsed|"
+                                    r"overdue|in\s+arrears)", t):
+        mode = "clause"
     if mode in ("clause", "inline"):
         return base.replace("{{BREACH_FACTS}}", lower_first(t)), ""
     if mode == "failure":
@@ -851,6 +920,35 @@ def lint(text: str) -> list[str]:
         a, b = max(0, m.start() - 30), min(len(text), m.end() + 30)
         out.append(f"A sentence breaks mid-way — “…{text[a:b].strip()}…”. An answer seems to have "
                    f"been dropped into the sentence without fitting it.")
+    for para_ in text.split("\n"):
+        pt = para_.strip()
+        if re.search(r"(?i)\s(?:of|the|a|an|to|in|for|with|by|that|which|whose|from)$", pt) and len(pt) > 30:
+            out.append(f"A paragraph stops mid-sentence — “…{pt[-60:]}”. Words seem to have been lost.")
+        if re.search(r"(?i)\b(?:found|was|were|is|are)\s+(?:inspection|report)\s+(?:report\s+)?no\b", pt):
+            out.append(f"A finding is followed by a report reference instead of what was found — “{pt[:90]}…”.")
+        if re.search(r"(?i)\b(?:the|these|those|such)\s+(?:\w+\s+)?(?:our|your|their)\s+records?\b", pt):
+            out.append(f"Two determiners run together (“the … our records”) — “{pt[:90]}…”.")
+    if re.search(r"INR\s*\d{1,3}(?:,\d{2,3})+", text):
+        for m in re.finditer(r"(?<![\w/.-])(\d{5,})(?![\w/.-])", text):
+            ctx = text[max(0, m.start() - 25):m.start()]
+            if re.search(r"(?i)(?:no\.?|number|pin|code|ref|policy|account|a/c|cin|gstin|mobile|phone|tel)\W*$", ctx):
+                continue
+            # only a figure said as money: a cheque, order or reference number
+            # in a list ("cheque nos. 772110 and 772120") is not a sum
+            if not re.search(r"(?i)\b(?:amount|sum|value|valued|worth|outstanding|paid|payment|due|price|cost|"
+                             r"total|loss|claim(?:ed)?|balance|rs|inr|rupees|for|of)\b[^.\d]{0,25}$", ctx):
+                continue
+            if re.search(r"(?i)\bnos?\.?\s+[\d\s,]*(?:and\s+)?$", ctx):
+                continue
+            if 1900 <= int(m.group(1)) <= 2100:
+                continue
+            if re.search(r"(?i)\b(?:tel|phone|mobile|fax|ph)\b|\+\d{1,3}\s", ctx):
+                continue                                  # a telephone number
+            if re.fullmatch(r"[1-9]\d{5}", m.group(1)) and re.search(r"(?:[–-]|[A-Z][a-z]+,?)\s*$", ctx):
+                continue                                  # a PIN code: "Mumbai – 400030"
+            out.append(f"A figure is written without grouping (“{m.group(1)}”) among figures written as INR "
+                       "x,xx,xxx/-. Use one number format throughout.")
+            break
     if re.search(r"[a-z)]\.\.(?!\.)", text):
         out.append("A doubled full stop (“..”) appears in the notice.")
     sents = [re.sub(r"\s+", " ", s).strip().lower()
@@ -879,8 +977,8 @@ Look only for:
 4. amounts or dates that do not agree between paragraphs, or a demand that does not match the facts;
 5. anything in square brackets or otherwise left unfinished.
 
-Do NOT comment on CEAT's standard approved wording (the WITHOUT PREJUDICE heading, the BNS
-sections, the Companies Act 1956 reference, the standard defence blocks) or on legal strategy.
+Do NOT comment on CEAT's standard approved wording (the WITHOUT PREJUDICE heading, the
+Companies Act 1956 reference, the standard defence blocks) or on legal strategy.
 
 FACTS HELD FOR THIS NOTICE:
 {facts}

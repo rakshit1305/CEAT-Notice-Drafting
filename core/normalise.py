@@ -32,8 +32,15 @@ DATE_FIELDS = {
 }
 MONEY_FIELDS = {"amount", "dues", "deposit_held", "principal", "tax", "part_paid",
                 "discount_amt"}
-CLAUSE_FIELDS = {"clause_no", "obligation_clause"}
+CLAUSE_FIELDS = {"clause_no", "obligation_clause", "fm_notice_clause", "fm_def_clause", "fm_relief_clause",
+                 "fm_mitigate_clause", "fm_continue_clause"}
 YES_NO_FIELDS = {"effect_on_receipt", "prior"}
+# Deadlines. Each holds a number and a unit and nothing else: free text here was
+# printed into "within {…} from the date of receipt of this notice", and a
+# notice went out reading "within Within 15 days of receipt of the notice from
+# the date of receipt of this notice".
+PERIOD_FIELDS = {"cure_period", "gen_deadline", "cnd_cease_by", "cnd_undertaking"}
+PERIOD_UNITS = ("days", "working days", "weeks", "months", "hours")
 TITLE_FIELDS = {"agreement_name"}
 
 _RECEIPT = re.compile(r"\b(?:on|upon|from)\s+(?:the\s+(?:date\s+of\s+)?)?(?:your\s+)?receipt\b|"
@@ -162,6 +169,63 @@ def yes_no(value) -> str | None:
     return None
 
 
+def _num_words(n: int) -> str:
+    from .words import _u1000
+    w = _u1000(n).upper()
+    return re.sub(r"\b(TWENTY|THIRTY|FORTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY) (ONE|TWO|THREE|FOUR|FIVE|SIX|"
+                  r"SEVEN|EIGHT|NINE)\b", r"\1-\2", w)
+
+
+def _word_number(t: str) -> int | None:
+    from .words import _u100
+    t = re.sub(r"[\s-]+", " ", t.strip().lower())
+    for n in range(1, 100):
+        if _u100(n).lower() == t:
+            return n
+    return None
+
+
+_PERIOD_RX = re.compile(
+    r"(?:(?P<n>\d{1,3})|(?P<w>[a-z]+(?:[\s-][a-z]+)??))\s*(?:\(\s*(?:[a-z]+(?:[\s-][a-z]+)?|\d{1,3})\s*\)\s*)?"
+    r"(?P<u>(?:working|business|clear|calendar)\s+days?|days?|weeks?|months?|hours?|hrs?)?", re.I)
+
+
+def period(value) -> str | None:
+    """A deadline as "15 (FIFTEEN) days", or None if it is not a number and a unit.
+
+    The words around it that the notice supplies itself are taken off first —
+    "within", "of/from (the date of) receipt (of this notice)" — so "Within 15
+    days of receipt of the notice" is 15 days. Anything else left over (an
+    instruction, a date, a condition) means it is not a period, and the caller
+    must refuse it rather than print it."""
+    t = re.sub(r"\s+", " ", str(value or "")).strip().lower().strip(" .,;")
+    if not t:
+        return None
+    t = re.sub(r"^(?:immediately\s+and\s+in\s+any\s+event\s+)?(?:within|in)\s+(?:a\s+period\s+of\s+)?", "", t)
+    t = re.sub(r"^a\s+period\s+of\s+", "", t)
+    tail = (r"\s*(?:(?:of|from|after)\s+(?:the\s+)?(?:date\s+of\s+)?(?:your\s+)?(?:the\s+)?receipt"
+            r"(?:\s+(?:of|of\s+this|of\s+the)\s+(?:legal\s+)?notice)?|(?:of|from)\s+(?:the\s+date\s+of\s+)?"
+            r"(?:this|the)\s+notice|'s?\s+(?:written\s+)?notice)\s*$")
+    for _ in range(3):
+        t = re.sub(tail, "", t).strip(" .,;")
+    t = re.sub(r"^(\d{1,3})\s*(days?|hours?|weeks?|months?)'s?$", r"\1 \2", t)
+    m = _PERIOD_RX.fullmatch(t)
+    if not m:
+        return None
+    n = int(m.group("n")) if m.group("n") else (_word_number(m.group("w")) if m.group("w") else None)
+    if not n:
+        return None
+    u = (m.group("u") or "days").lower()
+    # "clear days" and "calendar days" are kept as said: a clear day is not a
+    # working day. Business days are working days.
+    u = re.sub(r"^business\s+", "working ", u)
+    u = {"hr": "hours", "hrs": "hours"}.get(u, u)
+    u = u if u.endswith("s") else u + "s"
+    if n == 1:
+        u = u[:-1]
+    return f"{n} ({_num_words(n)}) {u}"
+
+
 def normalise(kind: str, values: dict, case: dict | None = None) -> tuple[dict, list[str]]:
     """(cleaned values, notes on what was changed or dropped)."""
     case = case or {}
@@ -199,6 +263,15 @@ def normalise(kind: str, values: dict, case: dict | None = None) -> tuple[dict, 
                 notes.append(f"“{str(v)[:80]}” was read for {label(k).lower()}; only the figure "
                              f"{out[k]} was kept. Anything else said there (interest, dates, "
                              "clauses) belongs in the facts.")
+            continue
+        if k in PERIOD_FIELDS:
+            pv = period(v)
+            if pv:
+                out[k] = pv
+            else:
+                notes.append(f"“{str(v)[:60]}” was read for {label(k).lower()}, but a deadline is a "
+                             "number and a unit (e.g. 15 days) and nothing else, so it was left out. "
+                             "Enter the period.")
             continue
         if k in CLAUSE_FIELDS:
             c = clause(v)

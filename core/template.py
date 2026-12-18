@@ -98,6 +98,13 @@ def para(kind: str, anchor: str) -> str | None:
     for p in paragraphs(kind):
         if _norm(p).lower().startswith(a):
             return strip_instructions(p)
+    # A paragraph with alternatives gives each in quotes inside a drafting note —
+    # (Renew: "In terms of Clause …" Not renew: "In terms of Clause …") — and the
+    # alternative is the approved text: found there, not reported as drift.
+    for p in paragraphs(kind):
+        for q in re.findall(r'"([^"]{20,})"', _norm(p)):
+            if q.lower().startswith(a):
+                return strip_instructions(q)
     return None
 
 

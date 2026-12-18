@@ -52,8 +52,8 @@ _UNIT = r"(day|days|week|weeks|month|months)"
 # the text for the first "within N days" instead found the 30-day credit term in
 # the recital, so a discount was measured against the invoice terms.
 _DEMAND_RX = re.compile(
-    r"within\s+(?:a\s+period\s+of\s+)?(\d{1,3})\s*(?:\(\s*[A-Za-z]+\s*\)\s*)?" + _UNIT +
-    r"\b[^.]{0,100}?\breceipt\s+of\s+this\s+notice", re.I)
+    r"within\s+(?:a\s+period\s+of\s+)?(\d{1,3})\s*(?:\(\s*[A-Za-z-]+\s*\)\s*)?(?:clear\s+|calendar\s+|working\s+)?"
+    + _UNIT + r"\b[^.]{0,100}?\breceipt\s+of\s+this\s+notice", re.I)
 _DEMAND_WORD_RX = re.compile(
     r"within\s+([A-Za-z]+)\s+" + _UNIT + r"\b[^.]{0,100}?\breceipt\s+of\s+this\s+notice", re.I)
 _PERIOD_RX = re.compile(
@@ -182,8 +182,16 @@ def internal_words(text: str) -> list[str]:
     return out
 
 
-def validate(kind: str, case: dict, docs=None) -> Report:
+def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
     r = Report()
+    # What the person typed is applied before anything is checked: a period
+    # given in the instructions fills an empty or unreadable period answer.
+    orig = case
+    from . import instructions as INS
+    try:
+        applied = list(_carry or []) + INS.apply_periods(kind, case)
+    except Exception:
+        applied = list(_carry or [])
     # The notice as it will print, built once. Checklist items are asserted
     # against THIS, not written as literal passes: four of them used to show
     # green whether or not the notice said what they claimed.
@@ -254,6 +262,38 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     if draft_text and not str(case.get("our_ref") or "").strip():
         add_flag("info", "No reference number was given, so the notice carries none. Add CEAT's own "
                          "reference (e.g. CEAT/LEGAL/BP/2026/044) if the department numbers its notices.")
+    # A criminal allegation needs facts behind it, stated in the notice. The
+    # testers' round two found BNS 316(2)/318(4) in every cheque and recovery
+    # notice on nothing more than non-payment.
+    # A reply that denies cheating, and a cease-and-desist (counterfeiting is a
+    # crime in its own right), allege nothing of the kind.
+    crim_ = None
+    if kind not in ("consumer", "cnd"):
+        for sent_ in re.split(r"(?<=[.;])\s+", draft_text or ""):
+            if re.search(r"(?i)\bden(?:y|ied|ies)\b|\bnot\b[^.]{0,40}\bcheat", sent_):
+                continue
+            crim_ = re.search(r"(?i)\b31[68]\(\d\)|criminal breach of trust|\bcheat(?:ing|ed)\b|"
+                              r"fraudulent intention|tainted with fraud", sent_)
+            if crim_:
+                break
+    if crim_ and not DRAFT.answered(case.get("dishonest_facts")):
+        add_flag("crit", f"The notice alleges a criminal offence (“{crim_.group(0)}”) but no facts showing a "
+                         "dishonest intention from the start are recorded. Non-payment alone does not "
+                         "support it, and goods sold on credit are not held in trust. Remove it, or state "
+                         "the facts that support it.")
+    # Before any money demand: a cap, limit, exclusion or time bar in the papers
+    # is dealt with in the notice, never passed over.
+    cap_ = str(case.get("cap_clause") or "").strip()
+    if (cap_ and kind in ("recovery", "breach", "termination", "generic")
+            and re.search(r"INR\s*[\d,]{3,}", draft_text or "")
+            and not DRAFT.answered(case.get("cap_answer"))):
+        r.blockers.append(f"The attached papers contain a provision that may cap, limit, exclude or time-bar "
+                          f"this claim — {cap_[:220].rstrip(' .')}. A money demand has to deal with it. Answer “why does "
+                          "that not limit this demand?” (or reduce the demand to it and say so).")
+    held_ = DRAFT.answered(case.get("stock_held"))
+    if held_ and not (re.search(r"\d", held_) and re.search(r"(?i)INR|Rs\.?|₹|valu", held_)):
+        add_flag("warn", "The Company's goods held by the noticee are described without both a quantity and a "
+                         "value. Give both — the notice states them.")
     for hit in internal_words(draft_text):
         add_flag("warn", f"The notice still carries internal wording: “{hit}”. The other side should "
                          "not see this; rewrite or remove it before issue.")
@@ -422,9 +462,8 @@ def validate(kind: str, case: dict, docs=None) -> Report:
         chk("pass" if abs(soa_total - (amt or 0)) < 0.5 and soa_total else "na",
             "Statement of account total ties to the demanded amount.")
         chk("pass" if case.get("interest") else "fail", "Interest rate stated (CEAT default 8% p.a.).")
-        chk("pass" if (re.search(r"10 days from the date of receipt", said)
-                       and "civil as well as criminal" in said) else "fail",
-            "Demand gives 10 days from receipt; civil and criminal language present.")
+        chk("pass" if re.search(r"10 days from the date of receipt", said) else "fail",
+            "Demand gives 10 days from receipt.")
 
         # Invoices not yet due on the notice date. The notice itself says payment
         # was due 30 days from invoice, so demanding a later invoice as unpaid is
@@ -834,10 +873,12 @@ def validate(kind: str, case: dict, docs=None) -> Report:
                 break
 
     if kind in ("breach", "termination"):
-        # clauses named in the facts but not in the citation, and the reverse
+        # clauses named in the facts but not in the citation, and the reverse.
+        # The consequences are left out: they name the remedy clauses (terminate
+        # under Clause 19, proceed under Clause 21), not the obligation broken.
         said_cl = set(re.findall(r"clauses?\s+(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)",
                                  " ".join(str(case.get(k) or "") for k in
-                                          ("obligation", "facts", "breach_facts", "consequences")),
+                                          ("obligation", "facts", "breach_facts")),
                                  re.I))
         given = set(re.findall(r"\d+(?:\.\d+)*(?:\([a-z0-9]+\))?",
                                str(case.get("obligation_clause") or case.get("clause_no") or "")))
@@ -1038,7 +1079,7 @@ def validate(kind: str, case: dict, docs=None) -> Report:
             _, blocks = DRAFT.build(kind, case, draft_notes)
             text = DRAFT.to_text(kind, case)
         for n in draft_notes:
-            add_flag("crit" if n.startswith("Template drift") else "warn", n)
+            add_flag("crit" if n.startswith(("Template drift", "LATE:")) else "warn", n)
         for l in C.lint(text):
             add_flag("warn", "Read-through: " + l)
         if re.search(r"\b(?:for|of|refund of|reimbursement of|compensation of|pay)\s+\d{4,}\b(?!\s*(?:km|kms|kilomet))",
@@ -1055,6 +1096,21 @@ def validate(kind: str, case: dict, docs=None) -> Report:
     except Exception as e:                       # the checks must never crash the app
         add_flag("warn", f"The finished-text read-through could not run ({type(e).__name__}: {e}).")
 
+    # ---- 9. what the person typed has the last word -----------------------
+    # An instruction can clear a check; every instruction is reported back as
+    # applied, left out as asked, or not reflected — never dropped in silence.
+    try:
+        used = INS.apply_overrides(case, r)
+        more = INS.periods_from_cleared(kind, orig, getattr(r, "cleared", []))
+        if more and _carry is None:
+            # the period is now in the answers: check and draft again with it
+            return validate(kind, orig, docs, _carry=applied + more)
+        for msg, s_ in applied:
+            r.flags.append(("info", msg))
+            used.append(s_)
+        INS.ledger(case, draft_text, r, used)
+    except Exception as e:
+        add_flag("warn", f"The instructions could not be accounted for ({type(e).__name__}: {e}).")
     return r
 
 
@@ -1135,15 +1191,24 @@ _PRINTED = ("background", "relationship", "business", "obligation", "breach_fact
             "affected", "impact", "mitigation", "relief", "reason", "pre_orders", "renewal_term",
             "revised_terms", "cnd_right", "cnd_acts", "cnd_stop", "cnd_undertaking", "goodwill",
             "gen_subject", "gen_facts", "gen_demand", "gen_deadline", "gen_consequences",
-            "part_payment", "inspection", "warranty_note", "fm_continue")
+            "part_payment", "inspection", "warranty_note", "fm_continue", "dishonest_facts")
 
 
 def _answer_sense_check(kind: str, case: dict, r, add_flag) -> None:
+    from .normalise import PERIOD_FIELDS, period
+    for k in sorted(PERIOD_FIELDS):
+        v = case.get(k)
+        if isinstance(v, str) and v.strip() and not period(v):
+            r.blockers.append(f"‘{label(k)}’ reads “{v.strip()[:70]}”. A deadline is a number and a unit "
+                              "(e.g. 15 days) and nothing else — the notice supplies “within … from the date "
+                              "of receipt of this notice” itself. Enter the period.")
     for k in _PRINTED:
         v = case.get(k)
         if not isinstance(v, str) or not v.strip():
             continue
         lbl = label(k)
+        if k == "dishonest_facts" and not DRAFT.answered(v):
+            continue                       # "No" here means none: nothing is alleged
         if _NOT_TEXT.match(v):
             r.blockers.append(f"‘{lbl}’ reads “{v.strip()[:40]}”. That is a comment, not notice "
                               "text, and it would be printed as it stands (e.g. “constrained to "
@@ -1152,7 +1217,8 @@ def _answer_sense_check(kind: str, case: dict, r, add_flag) -> None:
         elif _INSTRUCTION.search(v):
             m = _INSTRUCTION.search(v)
             r.blockers.append(f"‘{lbl}’ contains an instruction to the console (“…{m.group(0)}…”). "
-                              "It would be printed in the notice to the other side. Put only the "
+                              "It would be printed in the notice to the other side. Move the instruction "
+                              "to the instructions box, where it is read and applied, and keep only the "
                               "facts or wording that belong in the notice here.")
 
 

@@ -116,14 +116,15 @@ Mumbai – 400030, serve upon you the following notice:
    against the dishonoured cheque(s), you have failed and neglected to pay, demonstrating
    your disregard for the consequences of non-payment.
 
-10. That your conduct reveals an intention tainted with fraud. Prima facie you
-    deliberately issued the aforesaid cheque(s) with knowledge that it/they would be
-    dishonoured, thereby not only committing an offence under Section 138 of the
-    Negotiable Instruments Act, 1881, but also criminal breach of trust punishable under
-    Section 316(2) of the Bharatiya Nyaya Sanhita, 2023 ("BNS"), and cheating under
-    Section 318(4) of the BNS.
+{{DISHONEST_INTENT_PARA}}   (include ONLY where the pleaded facts show a dishonest
+    intention at the time the goods were obtained or the cheque was given — e.g. a cheque
+    drawn on an account already closed, orders placed while the business was being wound
+    up. State those facts, then use the "Criminal offence — only on pleaded facts" block
+    from `clause-library.md`. Non-payment, or a dishonoured cheque, is not by itself such a
+    fact, and goods sold on credit are not held in trust: with no such facts, omit this
+    paragraph and cite no section of the BNS.)
 
-11. Hence, through this notice, you are called upon to remit to the Company the entire
+10. Hence, through this notice, you are called upon to remit to the Company the entire
     legally enforceable debt of INR {{AMOUNT_DEMANDED_FIGURES}} ({{AMOUNT_DEMANDED_WORDS}})
     against the dishonoured cheque(s), within a period of 15 (FIFTEEN) days from the date
     of receipt of this notice, failing which the Company shall be constrained to initiate
@@ -148,7 +149,9 @@ with no place named, and do not invent a place.)
 - [ ] Amount demanded stated in **both figures and words**, and matches the balance
       after any part-payments.
 - [ ] Demand gives **15 (FIFTEEN) days** from receipt.
-- [ ] BNS Sections **316(2)** and **318(4)** referenced.
+- [ ] No BNS section (316(2) criminal breach of trust, 318(4) cheating) and no
+      "intention tainted with fraud" wording unless the facts pleaded in the notice show a
+      dishonest intention from the start. Non-payment alone is not such a fact.
 - [ ] For a company drawer: directors named as noticees; Section 141 applies.
 - [ ] `⚠` timing flag added (statutory sending window vs bank-memo date).
 - [ ] If a jurisdiction was supplied or defaulted, the Jurisdiction paragraph actually

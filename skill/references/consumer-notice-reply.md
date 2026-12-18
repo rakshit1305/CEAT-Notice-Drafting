@@ -135,6 +135,10 @@ _________________
       all present and adapted to the correct dealer/OEM/vehicle.
 - [ ] **Every** numbered paragraph of the incoming notice is answered (none skipped).
 - [ ] Each specific demand in the incoming notice is expressly denied.
+- [ ] The governing Act (the Consumer Protection Act, 2019) and the provision relied on
+      (Section 2(10), "defect") are named.
+- [ ] A summary agrees with the findings it summarises — where part of a claim was accepted,
+      only the part not accepted is said to be ineligible.
 - [ ] Any CEAT case facts stated (claim received date, inspection findings) match what
       the user provided — never invented. If not provided, flag `⚠ [VERIFY: inspection
       facts]` rather than inventing.

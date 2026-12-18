@@ -1,0 +1,178 @@
+"""What an attached agreement says in the clause a notice relies on.
+
+The notice cites the clause; this reads it. Two things the testers' round two
+asked for need the agreement itself, not the answers:
+
+  * cite down to the sub-clause that carries the rule — a force majeure notice
+    given under 14.2 cited "Clause 14" throughout and left out 14.3 and 14.6;
+  * say what the clause allows and draw the conclusion — "four days" is a
+    figure, "Clause 14.2 allows ten, so this notice is in time" is the point.
+
+Everything here is read deterministically from the text of the attached files.
+Nothing is assumed when the agreement is not attached: the fields stay empty and
+the notice falls back to the parent clause the person gave.
+"""
+from __future__ import annotations
+import re
+
+_NUM_WORD = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+             "nine": 9, "ten": 10, "fourteen": 14, "fifteen": 15, "twenty": 20, "twenty one": 21,
+             "thirty": 30, "forty five": 45, "sixty": 60, "ninety": 90}
+
+
+def _text_of(docs) -> list[str]:
+    return [str(getattr(d, "text", "") or "") for d in (docs or []) if getattr(d, "text", "")]
+
+
+def sub_clauses(docs, clause_no) -> dict[str, str]:
+    """{"14.1": text, "14.2": text, …} for the clause cited, read from the
+    attached agreement. "14.2" gives 14's whole family, so the neighbours of
+    the sub-clause relied on are there to check."""
+    m = re.match(r"\s*(?:clauses?\s+)?(\d+)", str(clause_no or ""), re.I)
+    if not m:
+        return {}
+    top = m.group(1)
+    out: dict[str, str] = {}
+    for txt in _text_of(docs):
+        cur = None
+        for line in txt.splitlines():
+            t = line.strip()
+            mm = re.match(rf"^(?:clause\s+)?({re.escape(top)}\.\d+(?:\.\d+)*)\b[\s.)]+(.*)$", t, re.I)
+            if mm:
+                cur = mm.group(1)
+                out.setdefault(cur, mm.group(2).strip())
+                continue
+            # a new top-level heading ends the family
+            if re.match(r"^(?:clause\s+)?\d+(?:\.\d+)*\b[\s.)]", t, re.I):
+                cur = None
+            elif cur and t and out.get(cur) is not None and len(out[cur]) < 1500:
+                out[cur] = (out[cur] + " " + t).strip()
+    return out
+
+
+def days_in(sentence: str) -> int | None:
+    m = re.search(r"(?:within|not\s+less\s+than|at\s+least|no\s+later\s+than)\s+(?:(\d{1,3})|([a-z]+(?:[\s-][a-z]+)?))"
+                  r"\s*(?:\(([^)]*)\)\s*)?days?", sentence, re.I)
+    if not m:
+        return None
+    if m.group(1):
+        return int(m.group(1))
+    return _NUM_WORD.get(re.sub(r"[\s-]+", " ", (m.group(2) or "").lower()).strip())
+
+
+# What each force majeure sub-clause does, by its words. First match wins.
+_FM_ROLES = (
+    ("definition", r"[“\"']?force\s+majeure[”\"']?\s+(?:means|shall\s+mean)|beyond\s+the\s+reasonable\s+control"),
+    ("notice", r"\b(?:give|serve|issue)\b[^.]{0,60}\bnotice\b[^.]{0,80}\bwithin\b|\bnotify\b[^.]{0,80}\bwithin\b"),
+    ("relief", r"\bsuspend|\bextended\b|\bextension\s+of\s+time|\bno\s+liquidated\s+damages"),
+    ("continue", r"\bcontinues?\s+for\s+(?:more|longer)\s+than|\bmay\s+terminate"),
+    ("mitigate", r"\bmitigat|\breasonable\s+endeavou?rs\b"),
+    ("payment", r"\bnot\s+excuse\b[^.]{0,40}\bpay|\bobligation\s+to\s+pay\b"),
+)
+
+
+def fm_map(docs, clause_no) -> dict:
+    """The force majeure clause, sub-clause by sub-clause: which one defines
+    the event, which sets the notice period (and how many days), which
+    suspends performance, which gives the right to terminate."""
+    subs = sub_clauses(docs, clause_no)
+    out: dict = {}
+    for num, text in subs.items():
+        for role, rx in _FM_ROLES:
+            if role not in out and re.search(rx, text, re.I):
+                out[role] = num
+                if role == "notice":
+                    n = days_in(text)
+                    if n:
+                        out["notice_days"] = n
+                break
+    return out
+
+
+def _units(docs) -> list[tuple[str, str]]:
+    """(clause number, text) for each numbered clause of the attached papers,
+    a clause that wraps over several lines joined into one text — a cap read
+    line by line was quoted in half."""
+    out: list[tuple[str, str]] = []
+    for txt in _text_of(docs):
+        cur, buf = "", []
+        for line in txt.splitlines():
+            t = line.strip()
+            if not t:
+                continue
+            mm = re.match(r"^(?:clause\s+)?(\d+(?:\.\d+)*)\b[\s.)]+", t, re.I)
+            if mm:
+                if buf:
+                    out.append((cur, " ".join(buf)))
+                cur, buf = mm.group(1), [t]
+            else:
+                buf.append(t)
+        if buf:
+            out.append((cur, " ".join(buf)))
+    return out
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"(?<=[.;])\s+(?=[A-Z(\d])", text) if x.strip()]
+
+
+# Anything that caps, limits, excludes or time-bars a money claim — said of a
+# liability or a claim. A credit limit ("shall not exceed INR 10,00,000") and a
+# payment term ("payment must be made within 30 days") are neither.
+_CAP_RX = re.compile(
+    r"(?:aggregate|total|maximum|entire)\s+liability|liabilit\w*\b[^.]{0,120}\b(?:shall\s+not\s+(?:in\s+any\s+event\s+)?"
+    r"exceed|(?:be\s+)?limited\s+to|capped|subject\s+to\s+a\s+maximum)|in\s+no\s+event\s+shall\b[^.]{0,80}"
+    r"\b(?:liable|liability|exceed)|(?:damages|compensation|claims?)\b[^.]{0,80}\bshall\s+not\s+exceed", re.I)
+_BAR_RX = re.compile(
+    r"claims?\s+(?:shall\s+be\s+)?(?:time[- ]barred|barred)|no\s+claim\s+shall\s+(?:lie|be\s+(?:made|entertained|"
+    r"raised))[^.]{0,80}\bafter|claims?\b[^.]{0,80}\b(?:must|shall)\s+be\s+(?:made|raised|lodged|notified)\s+within\s+"
+    r"\d+|waives?\s+(?:any|all)\s+claims?", re.I)
+_EXCL_RX = re.compile(
+    r"shall\s+not\s+be\s+liable\s+for\s+any\s+(?:indirect|consequential|special)|"
+    r"(?:indirect|consequential|special)\s+(?:loss|losses|damages)", re.I)
+_LIMIT_RX = re.compile("|".join(x.pattern for x in (_CAP_RX, _BAR_RX, _EXCL_RX)), re.I)
+
+
+def limits(docs) -> list[tuple[str, str]]:
+    """(clause number, sentence) for every provision in the attached papers
+    that caps, limits, excludes or time-bars a claim — a cap first, then a time
+    bar, then an exclusion of indirect loss. A bare heading ("Limitation of
+    Liability") is not a provision."""
+    ranked: list[tuple[int, int, str, str]] = []
+    seen = set()
+    for n, (cur, text) in enumerate(_units(docs)):
+        for sent in _sentences(text):
+            body = re.sub(r"^(?:clause\s+)?\d+(?:\.\d+)*\b[\s.)]+", "", sent, flags=re.I)
+            if not re.search(r"(?i)\b(?:shall|will|may|must|is|are)\b", body):
+                continue
+            rank = 0 if _CAP_RX.search(body) else 1 if _BAR_RX.search(body) else 2 if _EXCL_RX.search(body) else None
+            if rank is None:
+                continue
+            key = (cur, body[:80])
+            if key not in seen:
+                seen.add(key)
+                ranked.append((rank, n, cur, body.strip()))
+    return [(c, b) for _, _, c, b in sorted(ranked)]
+
+
+# Goods that stay the Company's: consignment stock, equipment on loan.
+_OURS = r"(?:the\s+)?(?:company|ceat|supplier|manufacturer|principal|consignor|owner|lender)"
+_TITLE_RX = re.compile(
+    r"remain(?:s)?\s+(?:the\s+)?(?:sole\s+(?:and\s+)?)?(?:absolute\s+)?property\s+of\s+" + _OURS + r"|"
+    r"title\s+(?:to|in)\s+(?:the\s+)?[^.]{0,60}?\s+shall\s+(?:not\s+pass|remain\s+(?:with|vested\s+in)\s+" + _OURS +
+    r"|vest\s+in\s+" + _OURS + r"|at\s+all\s+times\s+(?:remain|be)\s+(?:with|vested\s+in)\s+" + _OURS + r")|"
+    r"on\s+(?:a\s+)?consignment\s+basis|consignment\s+stock|"
+    r"held\s+(?:by\s+the\s+\w+\s+)?(?:in\s+trust|on\s+behalf\s+of\s+" + _OURS + r")|"
+    r"shall\s+not\s+(?:have|claim|exercise)\s+(?:any\s+)?lien", re.I)
+# Title that passes to the dealer is the opposite of what the notice would say.
+_THEIRS = re.compile(r"(?i)(?:vest|pass)(?:es)?\s+(?:in|to)\s+the\s+(?:dealer|distributor|buyer|purchaser|transporter|"
+                     r"stockist|retailer|customer)")
+
+
+def title_clause(docs) -> tuple[str, str] | None:
+    """(clause number, sentence) of the provision keeping goods the Company's."""
+    for cur, text in _units(docs):
+        for sent in _sentences(text):
+            if _TITLE_RX.search(sent) and not _THEIRS.search(sent):
+                return cur, re.sub(r"^(?:clause\s+)?\d+(?:\.\d+)*\b[\s.)]+", "", sent, flags=re.I).strip()
+    return None

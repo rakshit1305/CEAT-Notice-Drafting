@@ -30,17 +30,19 @@ adapt only the bracketed facts. Do not rewrite the legal language.
 > requirements, which were duly received, acknowledged and accepted by you without demur
 > as to quality and/or quantity thereof.
 
-## Fraud / cheating (BNS) block
-> Your conduct reveals an intention tainted with fraud. By deliberately {{issuing the
-> dishonoured cheque / accepting the Said Materials and avoiding payment}} with knowledge
-> of the consequences, you have deceived and cheated the Company, attracting the penal
-> provisions of Section 316(2) (criminal breach of trust) and Section 318(4) (cheating)
-> of the Bharatiya Nyaya Sanhita, 2023 ("BNS"), causing wrongful loss to the Company and
-> wrongful gain to yourself.
+## Criminal offence — only on pleaded facts
+> {{DISHONEST_FACTS}} {{WHAT_THE_FACTS_SHOW}} Your conduct therefore constitutes
+> {{OFFENCES}}, causing wrongful loss to the Company and wrongful gain to {{GAINER}}.
 >
-> (Section 138 notices additionally cite the offence under Section 138 of the Negotiable
-> Instruments Act, 1881. Recovery notices may additionally reference Sections 2(36) and
-> 2(37) of the BNS where used.)
+> (Use ONLY where the facts stated show a dishonest intention at the outset. Cheating —
+> Section 318(4) of the Bharatiya Nyaya Sanhita, 2023 — needs that intention when the goods
+> were obtained. Criminal breach of trust — Section 316(2) — needs property entrusted to
+> the noticee, e.g. consignment stock; goods sold on credit are not entrusted. Non-payment
+> or a dishonoured cheque alone supports neither. With no such facts, leave this block out.
+> {{WHAT_THE_FACTS_SHOW}}: for cheating, "These facts show that you never intended to pay when
+> you obtained the <goods>."; for entrusted goods, "These facts show that you dishonestly
+> misappropriated, or converted to your own use, the <goods> entrusted to you, or their
+> proceeds." — with cheating added only if the facts also show deceit at the outset.)
 
 ## Retention note (Section 138)
 > Please note that a copy of this notice has been retained by us for future reference.
@@ -55,6 +57,8 @@ adapt only the bracketed facts. Do not rewrite the legal language.
 > stated above from the date of receipt of this notice, the Company shall be constrained
 > to initiate appropriate legal proceedings{{, civil as well as criminal,}} against you
 > at your entire risk as to the costs and consequences arising therefrom.
+>
+> ("civil as well as criminal" only together with the criminal-offence block above.)
 
 ## Prior notice reference (repeat cheque / breach followed by termination)
 Use when a case-specific input confirms CEAT has already sent a related notice on this

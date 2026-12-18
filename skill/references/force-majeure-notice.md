@@ -59,7 +59,13 @@ Sir/Madam,
 ```
 
 ## Mandatory checklist (run before delivering)
-- [ ] Force majeure clause number cited.
+- [ ] Each rule cited down to the sub-clause that carries it (the definition, the notice
+      requirement, the suspension, the termination right), and the neighbouring sub-clauses of
+      the same clause checked.
+- [ ] Timing stated as rule, facts, conclusion: what the clause allows, when the event began
+      and when this notice is given, and that the notice is therefore in time.
+- [ ] The quantities table and the text agree: where part of the pending quantity is met from
+      stock, the table shows the part claimed.
 - [ ] The force majeure event and its start date clearly stated.
 - [ ] Affected obligations and expected impact/duration stated.
 - [ ] Mitigation steps stated (clauses often require reasonable-endeavours mitigation).

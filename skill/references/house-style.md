@@ -15,9 +15,9 @@ any tagline unless it appears on CEAT's official letterhead.
 **When CEAT supplies their artwork**, it replaces the text block above with no code
 change: drop `letterhead.docx` (their Word template — preferred) or `letterhead.png`
 (the header strip) into `skill/assets/`. See `skill/assets/README.md`. The letterhead is
-placed in the first-page header, so a notice running to two pages keeps it; page 2
-onwards carries a slim `CEAT Limited — <subject>` running line and every page is
-numbered `Page n of m`.
+placed at the top of page 1. There is no rule (line) under the letterhead and no
+running title in the footer; every page is numbered `Page n of m`. With CEAT's own
+Word template in place, its letterhead, text style and page layout are used exactly.
 
 Letterhead-width: 16 cm
 
@@ -69,6 +69,24 @@ signatory and designation per notice.)
 - Dates in `DD.MM.YYYY`.
 - Numbered paragraphs for the body.
 - Demand period spelled out: `15 (FIFTEEN) days`, `10 days`.
+- A deadline is a number and a unit only (`15 (FIFTEEN) days`, `48 (FORTY-EIGHT) hours`);
+  the notice supplies "within … from the date of receipt of this notice" itself. Never
+  `day(s)`: a count is known.
+- One number format throughout: every sum as `INR x,xx,xxx/-`, vehicle registrations in
+  capitals.
+- Every paragraph a complete sentence; a summary agrees with what it summarises.
+- Interest claimed is worked out: the working shown and the amount stated as at the notice date.
+- An item left out of a claim (e.g. a cheque out of time) is said to be left out, with the
+  reason, and the rights that survive are reserved.
+- No criminal section (BNS 316(2)/318(4)) unless the pleaded facts show a dishonest
+  intention from the start.
+- No self-help: "take back possession" is said as "initiate appropriate legal proceedings
+  for recovery of possession".
+- A status is checked before it is printed: no dealer code for a dealership that has ended.
+- Goods that remain the Company's (consignment stock, equipment on loan) are stated as its
+  property, with the quantity and value, and the holder has no lien over them.
+- Before any money demand, any provision that caps, limits, excludes or time-bars it is
+  stated and dealt with.
 
 ## Trusted legal sources (whitelist — for verifying a provision when needed)
 Use ONLY these to check a statute/section/notification. Never rely on open-internet
