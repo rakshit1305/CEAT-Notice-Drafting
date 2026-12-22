@@ -2609,3 +2609,19 @@ def test_a_long_generic_title_is_cut_at_a_word_in_the_file_name():
     f = D.filename("generic", {"gen_title": "Demand for Return of CEAT Equipment and Consignment Stock",
                                "noticee_name": "Mr. R. Selvakumar", "notice_date": "2026-12-16"})
     assert f == "CEAT_Demand_for_Return_of_CEAT_Equipment_Mr_R_Selvakumar_20261216.docx", f
+
+
+def test_generic_consequences_as_the_testers_typed_them_keep_one_proceedings_limb():
+    # Hosted check after deploy, 22.12.2026: "take steps to take back possession"
+    # became a proceedings limb in the final pass, after the limbs were merged.
+    cq = ("If the above is not complied with within 15 days of receipt of this notice, CEAT will take steps to "
+          "take back possession of the equipment and consignment stock, claim for the period during which the "
+          "equipment and stock have continued to be retained after the due date for return, claim the written "
+          "down book value for any equipment found damaged or missing, and initiate appropriate proceedings "
+          "before the competent courts at Coimbatore.")
+    t = _r4_text("generic", gen_consequences=cq)
+    para = next(p for p in t.split("\n\n") if "If the above is not complied with" in p)
+    assert para.count("proceedings") == 1 and para.count("risk") == 1, para
+    assert ("the Company will initiate appropriate legal proceedings before the competent courts at Coimbatore "
+            "for recovery of possession of the equipment and consignment stock, claim compensation for the period"
+            ) in para, para

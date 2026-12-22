@@ -883,7 +883,11 @@ def fit_consequences(raw, case, tpl: str | None) -> tuple[str, str]:
     t = strip_end(re.sub(r"(?i),?\s*(?:and\s+)?(?:entirely\s+)?at\s+(?:your|the\s+noticee[’']s|their)\s+"
                          r"(?:own\s+|entire\s+|sole\s+)?risk(?:\s+as\s+to\s+(?:the\s+)?costs?(?:\s+and\s+"
                          r"consequences?)?(?:\s+(?:arising\s+)?therefrom)?)?\s*\.?\s*$", "", t))
-    t = _one_proceedings(t)
+    # "take steps to take back possession of" becomes "initiate appropriate
+    # legal proceedings for recovery of possession of" in the final pass; done
+    # here first, so the merge below sees that limb too (hosted check after
+    # deploy, 22.12.2026: the testers' typed answer kept two limbs)
+    t = _one_proceedings(no_self_help(t))
     mode = (f or {}).get("mode") or shape(t)
     i = base.find(", at your entire risk")
     risk = base[i:] if i >= 0 else ", at your entire risk as to costs and consequences."
