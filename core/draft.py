@@ -611,10 +611,19 @@ def _define_abbrevs(li: list, src: str) -> list:
         core_ = re.search(r"\b[A-Z][\w-]*(?:\s+[\w-]+)*$", exp)
         core_ = core_.group(0) if core_ else exp
         lead_ = exp[:len(exp) - len(core_)].strip()
-        later = re.compile(r"(?:\b" + re.escape(lead_) + r"\s+)?" + re.escape(core_)
+        # "Composite Raw Material Index" capitalised whole: the sheet is still
+        # the "Raw Material Index Sheet", so the qualifier may be left off
+        # later (hosted e2e, 22.12.2026)
+        w_ = core_.split()
+        core_rx = (r"(?:" + re.escape(w_[0]) + r"\s+)?" + re.escape(" ".join(w_[1:]))
+                   if not lead_ and len(w_) >= 3 else re.escape(core_))
+        later = re.compile(r"(?:\b" + re.escape(lead_) + r"\s+)?" + core_rx
                            + r"(?:\s+(?:Sheet|Statement|Workbook|Report|Data))?\b" if lead_ else
-                           re.escape(core_) + r"(?:\s+(?:Sheet|Statement|Workbook|Report|Data))?\b")
-        first = re.compile(re.escape(exp) + r"|\b" + abbr + r"\b")
+                           r"\b" + core_rx + r"(?:\s+(?:Sheet|Statement|Workbook|Report|Data))?\b")
+        # The name as written (any case), with a plain "(CRMI)" after it taken
+        # as the definition and only quoted: it was defined a second time,
+        # "… Index (“CRMI”) (CRMI)" (hosted e2e, 22.12.2026).
+        first = re.compile(r"(?i:(" + re.escape(exp) + r"))(?:\s*\(\s*" + abbr + r"\s*\))?|\b" + abbr + r"\b")
         state = {"done": False}
 
         def fix(t):
@@ -623,7 +632,7 @@ def _define_abbrevs(li: list, src: str) -> list:
                 if not m:
                     return t
                 state["done"] = True
-                head_ = t[:m.start()] + f"{exp} (“{abbr}”)"
+                head_ = t[:m.start()] + f"{m.group(1) or exp} (“{abbr}”)"
                 return head_ + later.sub(abbr, t[m.end():])
             return later.sub(abbr, t)
 
@@ -1032,12 +1041,17 @@ _PROOF = "; the same is denied and your client is put to strict proof thereof."
 
 def _denial(what: str, turn: int, proof: bool) -> str:
     what = C.strip_end(what.strip())
+    # "no record of the allegation of purchases": the record wanted is of the
+    # purchases, not of the allegation (hosted e2e, 22.12.2026)
+    what = re.sub(r"(?i)^(?:the\s+|any\s+)?(?:allegations?|averments?|assertions?|contentions?)\s+"
+                  r"(?:(?:of|regarding|about|as\s+to)\s+|(?=that\s))", "", what)
     that = re.match(r"(?i)that\s+", what)
     w = C.lower_first(what[that.end():] if that else what)
     if not w:
         return ("We have no record of the same; it is denied and your client is put to strict proof thereof."
                 if proof else "We have no record of the same.")
-    if not that and re.match(r"(?i)(?:fitment|use|purchase|sale|receipt|delivery|loss|idling|damage)\b", w):
+    if not that and re.match(r"(?i)(?:fitments?|uses?|purchases?|sales?|receipts?|deliver(?:y|ies)|loss(?:es)?|"
+                             r"idling|damages?)\b", w):
         w = "the alleged " + w          # "do not bear out fitment or use" read as a fragment
     return _DENIALS[turn % 3][1 if that else 0].format(w=w) + (_PROOF if proof else ".")
 
@@ -1302,6 +1316,11 @@ def stock_para(case: dict, wind: str = "", note=None, gs: dict | None = None):
                 _NO_LIEN]
     # "held by the Agent on CEAT Limited's account" -> "held by you on …"
     held = C.strip_end(C.money_full(C.house_you(sched_ref(raw_held, gs) if gs else raw_held)[0]))
+    # "…, held by you on the Company's account. You hold them on the Company's
+    # behalf and have no lien…" said it twice (hosted e2e, 22.12.2026)
+    held = re.sub(r"(?i),?\s*(?:and\s+)?(?:held|kept)\s+by\s+you\s+(?:(?:on|for)\s+(?:the\s+Company|CEAT"
+                  r"(?:\s+Limited)?)[’']s\s+(?:account|behalf)|in\s+trust\s+for\s+(?:the\s+Company|CEAT"
+                  r"(?:\s+Limited)?))$", "", held).strip()
     if not held:
         if wind and _COMPANY_GOODS.search(str(wind)):
             return ("All goods of the Company lying with you are, and remain, the property of the Company"
@@ -2771,6 +2790,18 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             perform.append("deliver up to the Company, or destroy and certify the destruction of, all boards, "
                            "cards, stickers, labels, packaging and other material, and all tyres, bearing the "
                            "Company's marks without its authority")
+        # "furnish a written undertaking confirming cessation of the above acts"
+        # typed as a demand: the approved undertaking below says it, so it was
+        # asked for twice, as (e) and (g) (hosted e2e, 22.12.2026)
+        dup_und = [x for x in perform if re.match(
+            r"(?i)\s*(?:(?:furnish|give|provide|submit|execute|send)\s+(?:to\s+the\s+Company\s+)?(?:an?\s+)?"
+            r"(?:written\s+)?undertaking|confirm\s+in\s+writing)\b", x) and re.search(
+            r"(?i)\bceas|\bdesist|\bnot\s+to\s+resume|\bdiscontinu|\b(?:above|said|aforesaid)\s+acts\b", x)
+            and not re.search(r"(?i)\b(?:accounts?|deliver|destroy|remove|take\s+down|pay)\b", x)]
+        if dup_und:
+            perform = [x for x in perform if x not in dup_und]
+            note("Left out of the demands because the notice's own undertaking already asks for it: "
+                 + "; ".join(f"“{C.strip_end(x)}”" for x in dup_und) + ".")
         if perform and und:
             # One paragraph for everything due within the period, the written
             # undertaking last — two "further called upon … within 7 days"
@@ -3233,7 +3264,15 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             if g.startswith("Convenience") and re.search(
                     r"(?i)\bwithin\s+(?:the\s+)?(?:\d+[- ]?days?\s+)?credit\s+period\b|\bnot\s+(?:yet\s+)?(?:due|overdue)\b",
                     wd_src):
-                items_ = C.as_items(wd_src)
+                # A list typed one duty per line keeps "pay all amounts then due
+                # (Clause 17.1(a)); current outstanding invoices are …" as one
+                # item, so the statement after the semicolon is split off first
+                # (hosted e2e, 22.12.2026).
+                items_ = []
+                for it_ in C.as_items(wd_src):
+                    items_.extend(x for x in re.split(
+                        r";\s+(?=(?:the\s+|all\s+)?(?:current(?:ly)?\s+|present(?:ly)?\s+)?(?:outstanding|"
+                        r"invoices|dues)\b[^;]*\bcredit\s+period\b)", it_, flags=re.I) if x.strip())
                 stmt_ = [i for i in items_ if not re.match(r"(?i)\s*(?:pay|clear|remit|settle)\b", i) and re.search(
                     r"(?i)\boutstanding\b|\bcredit\s+period\b|\boverdue\b", i)]
                 if stmt_:
@@ -3497,7 +3536,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                                          for x in msubs if x not in dropped_])
                     note("Left out of the mitigation steps because they only repeat what the affected "
                          "paragraph says about the quantities not claimed: "
-                         + "; ".join(f"“{C.strip_end(x)}”" for x in dropped_)
+                         + "; ".join("“" + C.strip_end(re.sub(r"(?:;\s*(?:and|or)|[;,])\s*$", "", x.strip()))
+                                     + "”" for x in dropped_)
                          + ". Add them back if they record a step actually taken.")
             if msubs:
                 li.append((mlead, dict(sub=[_frag(x) for x in msubs])))
@@ -3611,6 +3651,16 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             if mr_ and len(re.findall(r"\b[A-Z][a-z]+", mr_.group(1))) >= 2:
                 name_ = re.sub(r"(?i)^the\s+", "", mr_.group(1))
                 reason_ = f"the {mr_.group(2).lower()} in the {name_}"
+            else:
+                # "Composite Raw Material Index (CRMI) movement", or the index's
+                # name alone: "On account of composite Raw Material Index" read
+                # as if the index itself were the reason
+                mi_ = re.match(r"^(?:the\s+)?((?:[A-Z][\w-]*\s+){1,5}Index(?:\s*\([A-Z]{2,6}\))?)"
+                               r"(?:\s+(movement|increase|rise|variation|change|fluctuation)s?)?\.?$", reason_)
+                if mi_:
+                    reason_ = f"the {(mi_.group(2) or 'movement').lower()} in the {mi_.group(1)}"
+                elif re.match(r"(?i)(?:movement|increase|rise|variation|change|fluctuation)s?\s+in\b", reason_):
+                    reason_ = "the " + reason_[0].lower() + reason_[1:]
             reason = C.fit_inline(C.house_self(reason_)) or blank("reason for the revision")
             pct = str(case.get("price_change_pct") or "").strip().rstrip("%").strip()
             li.append(f"On account of {reason}, and in terms of {basis}, the Company hereby gives notice of "
@@ -3789,8 +3839,11 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         # notices end without one.
         what_ = {"s138": "Section 138 notice", "termination": "termination notice",
                  "breach": "breach notice"}[kind]
-        note(f"A place of jurisdiction was given ({place}), but CEAT's approved {what_} carries no "
-             "jurisdiction paragraph, so none is printed.")
+        # "the template", not "CEAT's approved notice": the termination template
+        # is still marked as having no CEAT sample, and the two notes sat side
+        # by side contradicting each other (hosted e2e, 22.12.2026)
+        note(f"A place of jurisdiction was given ({place}), but the {what_} template carries no "
+             "jurisdiction paragraph, so none is printed. Add one by hand if legal wants it.")
     blocks.append(Block("sig", text=sig_block(case, kind)))
     encl = str(case.get("enclosures") or "").strip()
     encl = re.sub(r"(?i)^\s*encl(?:osures?)?\.?\s*:?\s*", "", encl)
@@ -4742,8 +4795,13 @@ def filename(kind: str, case: dict, specimen: bool = False) -> str:
     if kind == "generic":
         # The file is named after what the drafter called it, so a folder of
         # these is not a row of files all called CEAT_Notice_<party>.
-        t = re.sub(r"[^A-Za-z0-9]+", "_", str(case.get("gen_title") or "")).strip("_")[:40]
-        key = t or "Notice"
+        t = re.sub(r"[^A-Za-z0-9]+", "_", str(case.get("gen_title") or "")).strip("_")
+        if len(t) > 40:
+            # cut at a word, and not after "and"/"of": "…Equipment_and__Mr_R…"
+            # (hosted e2e, 22.12.2026)
+            t = t[:41].rsplit("_", 1)[0]
+            t = re.sub(r"(?i)(?:_(?:and|or|of|for|the|to|in|on|by|with|a|an))+$", "", t)
+        key = t.strip("_") or "Notice"
     if kind in ("recovery", "breach", "termination") and (
             str(case.get("discount_pct") or "").strip() or str(case.get("discount_amt") or "").strip()):
         # the copy with a settlement offer is told apart from the plain one

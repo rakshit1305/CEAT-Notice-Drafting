@@ -2233,8 +2233,9 @@ def test_jurisdiction_paragraph_only_on_recovery_cnd_and_generic():
 # ---- C: force majeure ---------------------------------------------------------
 def test_fm_event_order_and_estimate():
     t = _r4_text("fm")
-    assert ("4. On 12.12.2026, inundation at the Company's Ambernath Plant following landfall of Cyclone Mithra "
-            "occurred. This was followed by Order No. DC/TNE/DM/2026/1194 dated 13.12.2026 of the District "
+    # the verb straight after the head noun (hosted e2e, 22.12.2026)
+    assert ("4. On 12.12.2026, inundation occurred at the Company's Ambernath Plant following landfall of Cyclone "
+            "Mithra. This was followed by Order No. DC/TNE/DM/2026/1194 dated 13.12.2026 of the District "
             "Collector, Thane, requiring units") in t
     assert "Each is an event beyond the Company's reasonable control within the meaning of Clause 14.1." in t
     assert "you may, by 7 (seven) days' written notice, cancel" in t and "the Buyer" not in t
@@ -2304,7 +2305,11 @@ def test_renewal_wording():
     assert "it does not intend to renew the Agreement" in t
     assert ("This notice is given more than 60 (sixty) days before the expiry of the Agreement, the last date for "
             "giving such notice under Clause 3.2 being 30.01.2027.") in t
-    assert "8,420 tyres of consignment stock" in t and "held by you on the Company's account" in t
+    assert "8,420 tyres of consignment stock" in t
+    # the Agent's "held … on CEAT Limited's account" is not said twice next to
+    # "You hold them on the Company's behalf" (hosted e2e, 22.12.2026)
+    assert "held by" not in t and "CEAT Limited's account" not in t
+    assert "lying at the warehouse as on 30.11.2026. You hold them on the Company's behalf" in t
     assert "remove all signage bearing the Company's marks and cease to describe yourself" in t
 
 
@@ -2367,7 +2372,7 @@ def test_an_arbitration_clause_in_the_agreement_is_flagged():
 # ---- C: consumer reply ----------------------------------------------------------------
 def test_consumer_records_wording_rotates_and_proof_is_put_once():
     t = _r4_text("consumer")
-    assert ("We have no record of the allegation of purchases for several years; the same is denied and your "
+    assert ("We have no record of the alleged purchases for several years; the same is denied and your "
             "client is put to strict proof thereof.") in t
     assert "There is nothing in our records to support the alleged fitment or use; the same is denied" in t
     assert "We have no record that three vehicles remained off road for about 28 days; the same is denied" in t
@@ -2450,3 +2455,157 @@ def test_generic_consequences_have_one_proceedings_limb():
             "during which") in t
     assert ", and claim the written down book value for any equipment found damaged or missing, at your entire risk" in t
     assert t.count("initiate appropriate") == 1
+
+
+def test_a_cheque_number_in_a_table_is_not_an_ungrouped_amount():
+    # hosted end-to-end run, 22.12.2026: "772118" under the header "… Amount (INR) | Drawn on"
+    assert "without grouping" not in _r4_flags("s138")
+    assert any("without grouping" in x for x in C.lint("The sum of INR 2,75,000/- and a further sum of 410000 is due."))
+
+
+def test_an_offer_date_turned_into_days_from_receipt_counts_as_reflected():
+    # Hosted e2e, 22.12.2026: "by or before 20 December 2026" on a notice of
+    # 16.12.2026 is drafted as "within 4 (four) days of receipt", and the
+    # read-back said the instruction was not reflected (not found: 20).
+    from core import instructions as INS
+
+    class R:
+        flags = []
+    case = {"_narrative": "Offer a 10% discount on the total overdue amount if it is paid by or before "
+                          "20 December 2026.", "discount_pct": "10", "discount_by": "2026-12-20",
+            "notice_date": "2026-12-16"}
+    text = ("the Company is willing to accept INR 7,61,400/- in full and final settlement of the total "
+            "overdue amount, being a reduction of 10%, provided the said amount is paid within 4 (four) "
+            "days of receipt of this notice.")
+    INS.ledger(case, text, R)
+    assert not any("does not reflect" in m for _, m in R.flags), R.flags
+    R.flags = []
+    INS.ledger(case, text.replace("4 (four) days of receipt", "7 (seven) days of the date"), R)
+    assert any("does not reflect" in m for _, m in R.flags)
+
+
+def test_a_denial_is_of_the_fact_not_of_the_allegation():
+    # Hosted e2e, 22.12.2026: "We have no record of the allegation of purchases
+    # for several years" denied having a record of the allegation itself.
+    out, _ = D.reply_voice("No CEAT record verifies the allegation of purchases for several years.")
+    assert "allegation" not in out and "the alleged purchases for several years" in out, out
+    out, _ = D.reply_voice("No CEAT record confirms the allegation that the tyres failed within a month.")
+    assert "allegation" not in out and "record that the tyres failed within a month" in out, out
+
+
+def test_no_limited_admission_warning_when_block_c_is_the_limited_warranty():
+    # Hosted e2e, 22.12.2026: the note said the no-privity block "is still
+    # included" right after the note saying it had been replaced.
+    from core import fixtures_round4 as F4
+    c = dict(F4.consumer, dealer_authorised="Yes")
+    assert any(str(p.get("stance") or "").startswith("Admit") for p in c["paras"])
+    flags = " ".join(m for _, m in validate("consumer", copy.deepcopy(c), {}).flags)
+    assert "no-privity block is still" not in flags
+    c2 = dict(copy.deepcopy(c), dealer_authorised="No")
+    assert "no-privity block is still" in " ".join(m for _, m in validate("consumer", c2, {}).flags)
+
+
+def test_dues_within_the_credit_period_are_not_demanded_when_listed_one_per_line():
+    # Hosted e2e, 22.12.2026: the live model listed the wind-down one duty per
+    # line, so "; current outstanding invoices are … within the 30-day credit
+    # period or marginally beyond" stayed inside item (a) and was demanded.
+    from core import fixtures_round4 as F4
+    c = copy.deepcopy(F4.termination)
+    c["wind_down"] = "\n".join([
+        "Pay all amounts then due to the Company (Clause 17.1(a)); current outstanding invoices are INR 318000 as "
+        "on 30.11.2026 and are all within the 30-day credit period or marginally beyond.",
+        "Submit a statement of unsold Company stock within 15 (fifteen) days of this notice (Clause 17.1(b)).",
+        "Remove all signage, fascia and display material bearing the Company's marks within 15 (fifteen) days of "
+        "the effective date (Clause 17.1(c)).",
+        "Cease to describe yourself as an authorised dealer of the Company on and from the effective date of "
+        "termination (Clause 17.1(d))."])
+    t = text("termination", c)
+    assert "marginally" not in t and "pay the said sum" not in t
+    assert "(a) pay all amounts due to the Company at the final settlement of accounts (Clause 17.1(a));" in t
+    assert "are within the credit period of 30 (thirty) days and are not presently overdue" in t
+
+
+def test_breach_clause_check_ignores_the_termination_only_obligation_clause():
+    # Hosted e2e, 22.12.2026: the live model filled obligation_clause=9.1 on a
+    # breach notice; the check compared against it and passed, while the Ref
+    # line and recital cited only Clause 12.1 and the cure required Clause 9.1.
+    from core import fixtures_round4 as F4
+    c = dict(copy.deepcopy(F4.breach), obligation_clause="9.1")
+    t = text("breach", copy.deepcopy(c))
+    assert "Clause 9.1" not in t.split("Sir/Madam")[0]          # not printed on the Ref line
+    crit = " ".join(m for lv, m in validate("breach", c, {}).flags if lv == "crit")
+    assert "The facts rely on Clause(s) 9.1, but the notice cites Clause(s) 12.1" in crit
+
+
+def test_fm_event_verb_follows_a_short_head_noun():
+    assert C._occurred("inundation at the Company's Ambernath Plant following landfall") == \
+        "inundation occurred at the Company's Ambernath Plant following landfall"
+    assert C._occurred("a major fire in the Halol warehouse") == "a major fire occurred in the Halol warehouse"
+    assert C._occurred("landfall of Cyclone Mithra") == "landfall of Cyclone Mithra occurred"
+    # a head with its own verb is not split ("the plant was flooded occurred at …")
+    assert "flooded occurred" not in C._occurred("the plant was flooded at night by the river")
+
+
+def test_a_dropped_mitigation_step_is_quoted_without_its_list_joiner():
+    # Hosted e2e, 22.12.2026: the note quoted "… in October 2026; and".
+    from core import fixtures_round4 as F4
+    notes = _r4_notes("fm", mitigation=F4.fm["mitigation"].replace("October 2026; the", "October 2026; and the"))
+    assert "Left out of the mitigation steps" in notes
+    assert "; and”" not in notes and "in October 2026”" in notes
+
+
+@pytest.mark.parametrize("reason", [
+    "Composite Raw Material Index / raw-material movement",
+    "Composite Raw Material Index (CRMI) movement",
+    "Composite Raw Material Index",
+    "movement in the Composite Raw Material Index (CRMI)",
+])
+def test_the_index_is_defined_once_however_the_reason_is_written(reason):
+    # Hosted e2e, 22.12.2026: the live model capitalised "Composite", and the
+    # "Raw Material Index Sheet" label was no longer read as the CRMI; other
+    # shapes printed "(“CRMI”) (CRMI)" or "On account of composite Raw …".
+    t = _r4_text("price", reason=reason)
+    assert "On account of the movement in the Composite Raw Material Index (“CRMI”), and in terms of" in t, t
+    assert t.count("Raw Material Index") == 1 and "(CRMI)" not in t
+    assert "(c) Movement against the base shown in the CRMI: +11.40%." in t
+
+
+def test_a_typed_undertaking_demand_is_not_asked_for_twice():
+    # Hosted e2e, 22.12.2026: (e) "furnish a written undertaking confirming
+    # cessation of the above acts" and (g) "confirm in writing that you have
+    # ceased the said acts and undertake not to resume them".
+    from core import fixtures_round4 as F4
+    stop = F4.cnd["cnd_stop"] + ("\nrender true accounts of retreaded tyres bearing CEAT markings sold\n"
+                                 "furnish a written undertaking confirming cessation of the above acts")
+    t = _r4_text("cnd", cnd_stop=stop)
+    assert "written undertaking confirming cessation" not in t
+    assert t.count("undertake not to resume them") == 1 and "render true accounts" in t
+    assert "Left out of the demands because the notice's own undertaking" in _r4_notes("cnd", cnd_stop=stop)
+
+
+def test_a_cease_and_desist_does_not_ask_for_the_executed_agreement():
+    from core import fixtures_round4 as F4
+    ann = validate("cnd", copy.deepcopy(F4.cnd), {}).annexures
+    assert "copy of the executed agreement" not in ann and any("trade mark registrations" in a for a in ann)
+
+
+@pytest.mark.parametrize("tail", [", at your entire risk as to costs and consequences.",
+                                  ", entirely at your risk as to the costs and consequences arising therefrom", "."])
+def test_generic_consequences_one_proceedings_limb_and_one_risk_clause(tail):
+    # Hosted e2e, 22.12.2026: two "initiate … proceedings" limbs stayed when the
+    # answer ended with its own risk clause, which was then printed twice.
+    cq = ("If the above is not complied with within 15 days of receipt of this notice, the Company will initiate "
+          "appropriate legal proceedings for recovery of possession of the equipment and consignment stock, claim "
+          "compensation for the period during which the equipment and stock have continued to be retained after "
+          "the due date for return, claim the written down book value for any equipment found damaged or missing, "
+          "and initiate appropriate proceedings before the competent courts at Coimbatore" + tail)
+    t = _r4_text("generic", gen_consequences=cq)
+    para = next(p for p in t.split("\n\n") if "If the above is not complied with" in p)
+    assert para.count("proceedings") == 1 and para.count("risk") == 1, para
+    assert "initiate appropriate legal proceedings before the competent courts at Coimbatore for recovery" in para
+
+
+def test_a_long_generic_title_is_cut_at_a_word_in_the_file_name():
+    f = D.filename("generic", {"gen_title": "Demand for Return of CEAT Equipment and Consignment Stock",
+                               "noticee_name": "Mr. R. Selvakumar", "notice_date": "2026-12-16"})
+    assert f == "CEAT_Demand_for_Return_of_CEAT_Equipment_Mr_R_Selvakumar_20261216.docx", f

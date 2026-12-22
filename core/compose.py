@@ -877,6 +877,12 @@ def fit_consequences(raw, case, tpl: str | None) -> tuple[str, str]:
     # inside this one was a tester item.
     t = strip_end(re.sub(r"(?i),?\s*without\s+prejudice\s+to\s+(?:and\s+reserving\s+)?all\s+(?:its\s+|the\s+Company's\s+|"
                          r"other\s+)?rights(?:\s+and\s+remedies)?", "", t))
+    # Every form below adds the risk clause itself. One typed at the end was
+    # printed twice, and it hid the forum from _one_proceedings, so the two
+    # "initiate … proceedings" limbs stayed (hosted e2e, 22.12.2026).
+    t = strip_end(re.sub(r"(?i),?\s*(?:and\s+)?(?:entirely\s+)?at\s+(?:your|the\s+noticee[’']s|their)\s+"
+                         r"(?:own\s+|entire\s+|sole\s+)?risk(?:\s+as\s+to\s+(?:the\s+)?costs?(?:\s+and\s+"
+                         r"consequences?)?(?:\s+(?:arising\s+)?therefrom)?)?\s*\.?\s*$", "", t))
     t = _one_proceedings(t)
     mode = (f or {}).get("mode") or shape(t)
     i = base.find(", at your entire risk")
@@ -1090,6 +1096,9 @@ def lint(text: str) -> list[str]:
             out.append(f"Two determiners run together (“the … our records”) — “{pt[:90]}…”.")
     if re.search(r"INR\s*\d{1,3}(?:,\d{2,3})+", text):
         for m in re.finditer(r"(?<![\w/.-])(\d{5,})(?![\w/.-])", text):
+            line_ = text[text.rfind("\n", 0, m.start()) + 1:(text.find("\n", m.end()) + 1 or len(text) + 1) - 1]
+            if " | " in line_:
+                continue          # a table cell: its column says what it is ("Cheque No." under "Amount (INR)")
             ctx = text[max(0, m.start() - 25):m.start()]
             if re.search(r"(?i)(?:no\.?|number|pin|code|ref|policy|account|a/c|cin|gstin|mobile|phone|tel)\W*$", ctx):
                 continue
@@ -1415,6 +1424,21 @@ def fit_failed_as_parts(raw, case) -> dict:
                 n=sum(c["n"] for c in cats))
 
 
+# "inundation at the Company's Ambernath Plant following landfall of Cyclone
+# Mithra occurred": the verb trailed eleven words of subject. A short head noun
+# followed by where it happened takes the verb straight after it.
+_EV_HEAD = re.compile(r"^((?:(?:an?|the)\s+)?(?:[a-z][\w-]*\s+){0,2}?[a-z][\w-]*)\s+"
+                      r"((?:at|in|near|across|within)\s+\S.*)$")
+
+
+def _occurred(ev: str, verb: str = "occurred") -> str:
+    m = _EV_HEAD.match(ev)
+    if (m and len(m.group(2).split()) >= 3
+            and not re.search(r"\b(?:was|were|is|are|has|have|had|been|being)\b", m.group(1))):
+        return f"{m.group(1)} {verb} {m.group(2)}"
+    return f"{ev} {verb}"
+
+
 def fit_event(raw, case, date_txt: str, clause_txt: str) -> str:
     """Force majeure: 'On/from DATE, ___ has occurred, being an event beyond …'"""
     f = fitted(case, "fm_event", raw)
@@ -1439,7 +1463,7 @@ def fit_event(raw, case, date_txt: str, clause_txt: str) -> str:
         second_ = re.sub(r"^(?:the\s+)?((?:District\s+)?(?:Collector|Magistrate|Commissioner)(?:,\s*[A-Z][a-z]+)?)\s+"
                          r"((?:Order|Notification)\s+No\.\s*\S+(?:\s+dated\s+[\d.]+)?)\s*,?\s*",
                          lambda m: m.group(2) + " of the " + m.group(1) + ", ", second_, flags=re.I)
-        lead = (f"On {date_txt}, {lower_first(first_)} occurred. This was followed by {second_}. Each is an "
+        lead = (f"On {date_txt}, {_occurred(lower_first(first_))}. This was followed by {second_}. Each is an "
                 f"event beyond the Company's reasonable control within the meaning of Clause {clause_txt}.")
         return (lead + (" " + end_stop(cap_first(rest)) if rest else "")).strip()
     evs = [strip_end(x).strip() for x in re.split(r"\s*;\s*(?:and\s+)?", head) if x.strip()]
@@ -1453,7 +1477,7 @@ def fit_event(raw, case, date_txt: str, clause_txt: str) -> str:
         lead = (f"On {date_txt}, the following events occurred: {listed}. Each is an event beyond the "
                 f"Company's reasonable control within the meaning of Clause {clause_txt}.")
         return (lead + (" " + end_stop(cap_first(rest)) if rest else "")).strip()
-    lead = (f"On {date_txt}, {lower_first(head)} has occurred, being an event beyond the "
+    lead = (f"On {date_txt}, {_occurred(lower_first(head), 'has occurred')}, being an event beyond the "
             f"Company's reasonable control within the meaning of Clause {clause_txt}.")
     if shape(head) in ("clause", "conditional") or first_word(head) in ("there", "it"):
         lead = (f"On {date_txt}, {lower_first(head)}. That event is beyond the Company's "

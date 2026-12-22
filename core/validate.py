@@ -534,7 +534,10 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
             if str(p.get("stance") or "").startswith("Admit"):
                 add_flag("warn", f"Para {p.get('n')} is a limited admission — a legal decision with "
                                  "consequences in a later complaint. The lawyer must confirm it.")
-        if any(str(p.get("stance") or "").startswith("Admit") for p in paras) and case.get("blk_c") is not False:
+        # Only the approved block (dealer not authorised) denies any relationship;
+        # the limited-warranty paragraph printed otherwise sits with an admission.
+        if (any(str(p.get("stance") or "").startswith("Admit") for p in paras)
+                and case.get("blk_c") is not False and DRAFT.dealer_status(case) == "No"):
             add_flag("crit", "A limited admission is being made while the no-privity block is still "
                              "included. Review — they can contradict each other.")
         if not str(case.get("inspection") or "").strip():
@@ -917,11 +920,17 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
                                  " ".join(str(case.get(k) or "") for k in
                                           ("obligation", "facts", "breach_facts", "cure_steps")),
                                  re.I))
-        given = set(re.findall(r"\d+(?:\.\d+)*(?:\([a-z0-9]+\))?",
-                               str(case.get("obligation_clause") or case.get("clause_no") or "")))
         if kind == "breach":
-            # the recital and Ref line also cite the clauses the obligation names
+            # What the breach notice prints: the Ref line and recital cite
+            # clause_no and the clauses the obligation names. obligation_clause
+            # is a termination field the breach notice never prints; the live
+            # model filled it with 9.1 and the check passed while the notice
+            # cited only 12.1 (hosted e2e, 22.12.2026).
+            given = set(re.findall(r"\d+(?:\.\d+)*(?:\([a-z0-9]+\))?", str(case.get("clause_no") or "")))
             given |= set(DRAFT.also_cited(case))
+        else:
+            given = set(re.findall(r"\d+(?:\.\d+)*(?:\([a-z0-9]+\))?",
+                                   str(case.get("obligation_clause") or case.get("clause_no") or "")))
         extra = sorted(said_cl - given)
         if extra and given:
             add_flag("crit", f"The facts rely on Clause(s) {', '.join(extra)}, but the notice cites "
@@ -1048,6 +1057,10 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         "recovery": ["copies of the invoices in the statement of account",
                      "ledger extract as on the stated date"],
         "consumer": ["copy of the incoming consumer notice", "inspection report, if relied upon"],
+        # an infringer has no agreement with CEAT (hosted e2e, 22.12.2026)
+        "cnd": ["copies of the trade mark registrations relied upon",
+                "the evidence of the acts complained of (investigator's report, test purchase, photographs, "
+                "website captures)"],
     }.get(kind, ["copy of the executed agreement", "copies of the correspondence relied upon"])
     for d in docs:
         # A picture or scan is read by the vision model when a key is set.

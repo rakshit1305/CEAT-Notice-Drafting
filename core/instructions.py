@@ -261,13 +261,27 @@ def apply_overrides(case: dict, report) -> list[str]:
     return used
 
 
+def _turned_into_days(case: dict, draft_text: str) -> set:
+    """The settlement offer's date, when the notice states it as days from
+    receipt instead ("by 20 December 2026" on a notice of 16.12.2026 becomes
+    "within 4 (four) days of receipt"). The instruction is applied though its
+    date no longer appears, so the date's tokens count as found."""
+    from .schema import discount_days
+    from .words import parse_date
+    n, d = discount_days(case), parse_date(case.get("discount_by"))
+    if not (n and d) or not re.search(rf"\b{n}\s*\([a-z -]+\)\s*days?\s+of\s+receipt", str(draft_text), re.I):
+        return set()
+    return {d.strftime("%d.%m.%Y"), f"{d.day}.{d.month}.{d.year}", str(d.day), f"{d.day:02d}",
+            d.strftime("%B").lower(), d.strftime("%b").lower(), str(d.year)}
+
+
 def ledger(case: dict, draft_text: str, report, used: list[str] | None = None) -> None:
     """Report every instruction back. Nothing typed is dropped in silence."""
     sents = sentences(case.get("_narrative"))
     if not sents or not draft_text:
         return
     used = set(used or [])
-    have = tokens(draft_text)
+    have = tokens(draft_text) | _turned_into_days(case, draft_text)
     low = draft_text.lower()
     for s in sents:
         if s in used:
