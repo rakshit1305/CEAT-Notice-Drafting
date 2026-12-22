@@ -96,13 +96,16 @@ demand there has to be for the cheque amount, and a demand for anything less ris
 notice itself.
 
 The discounted figure is always **calculated** from the sum demanded — never typed —
-so the two cannot disagree on the page. The offer must lapse on or before the demand
-deadline; an offer that outlives the deadline contradicts the demand it sits next to.
+so the two cannot disagree on the page. The offer runs from receipt of the notice, as
+the demand does, and must not outlast the demand period; an offer that outlives the
+deadline contradicts the demand it sits next to. A fixed date is not used: a notice in
+the post could arrive after it.
 > Without prejudice to the Company's rights and remedies, and without in any manner
 > admitting or reducing the liability stated above, the Company is willing to accept
 > INR {{DISCOUNT_NET_FIGURES}} ({{DISCOUNT_NET_WORDS}}) in full and final settlement of
-> the aforesaid sum, being a reduction of INR {{DISCOUNT_OFF_FIGURES}}
-> ({{DISCOUNT_PERCENT}}), provided the said amount is received by the Company on or
-> before {{DISCOUNT_BY_DATE}}. If the said amount is not so received, this offer shall
-> stand withdrawn without further intimation and the Company's demand for the full sum
-> of INR {{AMOUNT_FIGURES}}, together with interest, shall stand.
+> the said principal sum and all interest thereon, being a reduction of INR
+> {{DISCOUNT_OFF_FIGURES}} ({{DISCOUNT_PERCENT}}), provided the said amount is received by
+> the Company within {{DISCOUNT_DAYS}} of receipt of this notice. If the said amount is
+> not so received, this offer shall stand withdrawn without further intimation and the
+> Company's demand for the full sum of INR {{AMOUNT_FIGURES}}, together with interest,
+> shall stand.

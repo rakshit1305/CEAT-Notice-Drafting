@@ -188,7 +188,10 @@ _KIND_RULES = {
         "only a part-payment of the invoice.\n"
         "- If the user says no part-payment was made, set part_paid to 0 and leave part_payment empty.\n"
         "- 'part_payment' is a factual description of money received — never an instruction such as "
-        "'the demand is limited to …'."),
+        "'the demand is limited to …'.\n"
+        "- In cheques, 'memo' is the date printed on the bank's return memo; 'memo_recd' is the date "
+        "CEAT received that memo, which starts the 30-day period for this notice. Fill memo_recd only "
+        "where a document or the user states it; never copy the memo date into it."),
     "consumer": (
         "- The incoming notice is addressed TO CEAT by an advocate FOR a consumer. client_name, "
         "client_relation and client_address describe that consumer — never CEAT Limited.\n"
@@ -1199,6 +1202,11 @@ def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found
         if tc:
             put("stock_clause", tc[0] or "", f"the attached agreement keeps the goods the Company's: “{tc[1][:160]}”")
     if kind in MONEY_KINDS:
+        dc = K.dispute_clause(docs)
+        if dc:
+            put("dispute_clause", dc[0] or "arbitration",
+                "the attached agreement refers disputes to arbitration")
+            put("arbitration_seat", dc[1], f"Clause {dc[0]}: arbitration seated at {dc[1]}")
         lim = K.limits(docs)
         if lim:
             c0, s0 = lim[0]

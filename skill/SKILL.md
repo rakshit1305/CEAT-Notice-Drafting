@@ -155,8 +155,9 @@ fields — they apply across notice types and are commonly missing from a first 
 
 - **`place_of_jurisdiction`** [NEW — fix C1]: the city/court where CEAT would file if the
   matter isn't resolved. Default to CEAT's registered-office forum if the clause library
-  specifies one; otherwise ask. Relevant for Section 138 and Recovery notices in
-  particular.
+  specifies one; otherwise ask. Printed only in the recovery and cease-and-desist
+  notices (and a general notice when a place is given): CEAT's approved Section 138,
+  breach and termination notices carry no jurisdiction paragraph.
 - **`mode_of_service`** [NEW — fix D3]: registered post / speed post / courier / email /
   hand delivery. Statutory timelines often run from date of *service*, not date of
   drafting — capture this explicitly rather than assuming.

@@ -182,3 +182,26 @@ def title_clause(docs) -> tuple[str, str] | None:
             if _TITLE_RX.search(sent) and not _THEIRS.search(sent):
                 return cur, re.sub(r"^(?:clause\s+)?\d+(?:\.\d+)*\b[\s.)]+", "", sent, flags=re.I).strip()
     return None
+
+
+# Disputes referred to arbitration, and where it is seated. A recovery notice
+# that threatens the civil courts at Chennai under an agreement that sends
+# disputes to arbitration at Chennai is answered by an application under
+# Section 8 of the Arbitration and Conciliation Act (final fix list, round four).
+_ARB_RX = re.compile(r"(?i)\b(?:referred|refer|submitted|resolved|settled|decided)\s+(?:to|by|through)\s+"
+                     r"(?:a\s+)?(?:sole\s+)?arbitrat|\barbitration\s+(?:and\s+conciliation\s+act|shall)|"
+                     r"\bsole\s+arbitrator\b")
+_SEAT_RX = re.compile(r"(?i)\b(?:seat|venue|place)\s+of\s+(?:the\s+)?arbitration\s+(?:shall\s+be|is|will\s+be)\s+"
+                      r"(?:at\s+|in\s+)?([A-Z][A-Za-z]+(?:\s+[A-Z][a-z]+)?)|\barbitration\b[^.]{0,80}?\b(?:held|seated|"
+                      r"conducted)\s+(?:at|in)\s+([A-Z][A-Za-z]+)")
+
+
+def dispute_clause(docs) -> tuple[str, str] | None:
+    """(clause number, seat) of an arbitration clause in the attached papers;
+    the seat is "" when the clause names none."""
+    for cur, text in _units(docs):
+        if _ARB_RX.search(text):
+            m = _SEAT_RX.search(text)
+            seat = (m.group(1) or m.group(2) or "").strip() if m else ""
+            return cur, seat
+    return None

@@ -576,7 +576,7 @@ def _cheques(t: str) -> list[dict]:
         if not no:
             continue
         row = {c: "" for c, _ in (("no", 0), ("date", 0), ("amt", 0), ("bank", 0), ("pres", 0),
-                                  ("dis", 0), ("reason", 0), ("memo", 0))}
+                                  ("dis", 0), ("reason", 0), ("memo", 0), ("memo_recd", 0))}
         row["no"] = no.group(1)
         m = re.search(r"dated\s+(" + DATE_RX + r")", ch, re.I)
         row["date"] = _d(m.group(1)) if m else ""
@@ -599,6 +599,11 @@ def _cheques(t: str) -> list[dict]:
         row["reason"] = r_.strip(" ,;'\"")
         m = re.search(r"memo\s+(?:dated\s+)?(" + DATE_RX + r")", ch, re.I)
         row["memo"] = _d(m.group(1)) if m else ""
+        # when the Company actually received the memo: the 30 days run from it
+        m = re.search(r"(?:memo|intimation|information)\s+(?:was\s+)?received\s+(?:by\s+(?:the\s+Company|us|CEAT)\s+)?"
+                      r"(?:on\s+)?(" + DATE_RX + r")|received\s+the\s+(?:bank(?:'s)?\s+)?(?:return\s+)?memo\s+on\s+("
+                      + DATE_RX + r")", ch, re.I)
+        row["memo_recd"] = _d(m.group(1) or m.group(2)) if m else ""
         m = re.search(r"presented\s+(?:for\s+(?:clearance|payment|collection)\s+)?(?:on\s+)?(" + DATE_RX + r")",
                       ch, re.I)
         row["pres"] = _d(m.group(1)) if m else ""

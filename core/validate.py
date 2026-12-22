@@ -140,7 +140,7 @@ def missing_optional_keys(kind: str, case: dict) -> list[str]:
     case = effective(kind, case)
     crit = set(CRITICAL.get(kind, []))
     wanted = {
-        "s138": ["background", "invoices", "presented_date", "memo_date", "jurisdiction",
+        "s138": ["background", "invoices", "presented_date", "memo_date",
                  "mode", "signatory_name", "notice_date"],
         "recovery": ["relationship", "soa", "interest", "jurisdiction", "mode",
                      "signatory_name", "notice_date"],
@@ -164,11 +164,13 @@ def missing_optional_keys(kind: str, case: dict) -> list[str]:
 # a file name, "internal email", "No CEAT record found", a checker's remark.
 _INTERNAL = re.compile(
     r"(?i)\b(?:internal\s+(?:e-?mail|mail|note|memo|record|audit|approval|discussion)s?"
-    r"|no\s+ceat\s+record(?:s)?\s+(?:was\s+|were\s+)?found|authority\s+confirmed"
+    r"|no\s+(?:ceat|company)\s+record(?:s)?(?:\s+(?:was\s+|were\s+)?(?:found|provided))?|authority\s+confirmed"
+    r"|(?:statement|details?|copy|confirmation)\s+(?:is\s+|are\s+)?to\s+be\s+(?:called\s+for|obtained|sought)"
+    r"|to\s+be\s+called\s+for|to\s+be\s+confirmed"
     r"|read\s+from\s+(?:the\s+)?(?:sheet|file|attachment|upload|document|pdf|excel)"
     r"|[\w()&.-]+\.(?:xlsx|xlsm|xls|csv|pdf|docx?|msg|eml|png|jpe?g)\b"
     r"|as\s+per\s+(?:the\s+)?(?:tracker|mis|sap\s+dump)|to\s+be\s+(?:checked|confirmed)\s+by\s+legal"
-    r"|tbc|tbd)\b")
+    r"|tbc|tbd)\b|\bapprox\.(?=\s|$)")
 
 
 def internal_words(text: str) -> list[str]:
@@ -202,7 +204,9 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         # here is reported below, never swallowed: a draft_text left "" once made
         # every checklist item that reads the finished notice report FAIL.
         _, draft_blocks = DRAFT.build(kind, case, draft_notes)
-        draft_text = DRAFT.to_text(kind, case)
+        # The notice prints curly apostrophes; the checks below are written
+        # with straight ones.
+        draft_text = DRAFT.to_text(kind, case).replace("\u2019", "'")
     except Exception as exc:                       # never silent again
         draft_notes.append(f"The notice could not be built for checking: "
                            f"{type(exc).__name__}: {exc}")
@@ -295,7 +299,9 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         add_flag("warn", "The Company's goods held by the noticee are described without both a quantity and a "
                          "value. Give both — the notice states them.")
     for hit in internal_words(draft_text):
-        add_flag("warn", f"The notice still carries internal wording: “{hit}”. The other side should "
+        # A working note in the notice is a fault the other side would read:
+        # critical, not advice (final fix list, round four).
+        add_flag("crit", f"The notice still carries internal wording: “{hit}”. The other side should "
                          "not see this; rewrite or remove it before issue.")
 
     # ---- 3a. verbatim checklist from the skill itself ---------------------
@@ -311,6 +317,19 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
     if kind == "s138":
         chq = rows(case, "cheques")
         chq_total = _sum(chq, "amt")
+        # The 30 days of proviso (b) run from when the Company received the
+        # bank's information, not from the memo's own date.
+        nd_r = parse_date(case.get("notice_date"))
+        if chq and not all(str(c.get("memo_recd") or "").strip() for c in chq):
+            add_flag("warn", "The date the bank's return memo was received is not given for every cheque. "
+                             "Add it under “Memo received on” so the notice can state that it is issued within "
+                             "30 days of receiving it.")
+        for c in chq:
+            mr = parse_date(str(c.get("memo_recd") or "").strip())
+            if mr and nd_r and (nd_r - mr).days > 30:
+                add_flag("crit", f"Cheque {str(c.get('no') or '').strip()}: the return memo was received on "
+                                 f"{fmt_date(mr)}, {(nd_r - mr).days} days before this notice. Proviso (b) to "
+                                 "Section 138 allows 30.")
         # Without this the draft silently falls through to the proprietorship
         # wording, which misdescribes a company and drops the Section 141 case
         # against its directors.
@@ -353,14 +372,11 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         if paid and paid >= chq_total > 0:
             r.blockers.append("The part-payment recorded is equal to or more than the cheque total — "
                               "there is nothing left to demand under Section 138. Check the figures.")
-        if str(case.get("jurisdiction") or "").strip():
-            add_flag("warn", f"Jurisdiction is stated as {case['jurisdiction']}. In a cheque case the court "
-                             "is generally where CEAT's bank branch that collected the cheque is located — "
-                             "confirm the cheque was presented through a branch there.")
-        else:
-            add_flag("info", "No jurisdiction paragraph was added (none was given). In a cheque case the "
-                             "court is generally where CEAT's collecting bank branch is — add it once that "
-                             "is confirmed.")
+        # CEAT's approved Section 138 notice has no jurisdiction paragraph; the
+        # place matters only when the complaint is filed.
+        add_flag("info", "No jurisdiction paragraph is printed, as in CEAT's approved Section 138 notice. "
+                         "The complaint is filed where CEAT's bank branch that collected the cheque is "
+                         "(Section 142(2)).")
         # Each cheque carries its own cause of action and its own clock, so the
         # timing is checked cheque by cheque rather than once for the notice.
         memos = []          # (label, date, exact) — exact=False means the return
@@ -894,12 +910,18 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         # clauses named in the facts but not in the citation, and the reverse.
         # The consequences are left out: they name the remedy clauses (terminate
         # under Clause 19, proceed under Clause 21), not the obligation broken.
+        # The cure steps count too: the hosted breach notice cited Clause 12.1
+        # as the obligation and called for the insurance "required under Clause
+        # 9.1" (final fix list, round four).
         said_cl = set(re.findall(r"clauses?\s+(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)",
                                  " ".join(str(case.get(k) or "") for k in
-                                          ("obligation", "facts", "breach_facts")),
+                                          ("obligation", "facts", "breach_facts", "cure_steps")),
                                  re.I))
         given = set(re.findall(r"\d+(?:\.\d+)*(?:\([a-z0-9]+\))?",
                                str(case.get("obligation_clause") or case.get("clause_no") or "")))
+        if kind == "breach":
+            # the recital and Ref line also cite the clauses the obligation names
+            given |= set(DRAFT.also_cited(case))
         extra = sorted(said_cl - given)
         if extra and given:
             add_flag("crit", f"The facts rely on Clause(s) {', '.join(extra)}, but the notice cites "
@@ -913,6 +935,18 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         if unexplained:
             add_flag("warn", f"Clause(s) {', '.join(unexplained)} are cited as breached but not explained "
                              "anywhere in the notice. Say what each requires, or drop it from the citation.")
+
+    # ---- 4a. arbitration ----------------------------------------------------
+    # Read from the agreement (clauses.dispute_clause): a notice that threatens
+    # the courts when the agreement sends disputes to arbitration invites an
+    # application under Section 8 of the Arbitration and Conciliation Act, 1996.
+    dcl = str(case.get("dispute_clause") or "").strip()
+    if dcl and kind in ("recovery", "breach", "termination", "generic"):
+        seat = str(case.get("arbitration_seat") or "").strip()
+        add_flag("warn", "The agreement refers disputes to arbitration ("
+                 + (f"Clause {dcl}" if dcl[0].isdigit() else "an arbitration clause")
+                 + (f", seated at {seat}" if seat else "") + "). Check whether this notice should invoke it "
+                 "rather than threaten proceedings in the courts.")
 
     # ---- 4b. early payment discount --------------------------------------
     # The discount is a without-prejudice settlement offer sitting next to a
@@ -971,31 +1005,26 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
                             f"The discount lapses on {fmt_date(by)}, on or before the date of the "
                             "notice itself. It would be expired when the notice is served.")
                     elif nd:
-                        # A notice in the post arrives days after its date. An offer that
-                        # lapses a day after delivery is not a real offer.
-                        mode_ = str(case.get("mode") or "").upper()
-                        transit = 4 if any(m in mode_ for m in POSTAL_MODES) and "EMAIL" not in mode_ \
-                            and "WHATSAPP" not in mode_ else (1 if mode_ else 4)
-                        left = (by - nd).days - transit
-                        if left < 5:
+                        # The offer now runs from receipt, as the demand does (round
+                        # four), so delivery time no longer eats into it; a very
+                        # short window is still not a real offer.
+                        n_off = (by - nd).days
+                        if n_off < 5:
                             add_flag("crit",
-                                     f"The discount lapses on {fmt_date(by)}, {(by - nd).days} day(s) after the "
-                                     f"notice date. Allowing about {transit} day(s) for delivery"
-                                     + (" by post" if transit > 1 else "") + f", that leaves the noticee "
-                                     f"{max(left, 0)} day(s) to arrange payment. Give at least a week after "
-                                     "delivery, or send it by email as well.")
+                                     f"The settlement offer is open for {n_off} day(s) from receipt of the notice. "
+                                     "That leaves the noticee too little time to arrange payment. Give at least "
+                                     "a week.")
                     # The offer must not outlive the demand period it sits beside.
                     days = _demand_days(kind, case, draft_text)
-                    if nd and days:
-                        last = nd + timedelta(days=days)
-                        if by > last:
-                            r.blockers.append(
-                                f"The discount runs to {fmt_date(by)}, past the {days}-day period "
-                                f"the notice allows (which ends {fmt_date(last)}). The offer would "
-                                "outlive the demand it is attached to. Bring it forward.")
+                    if nd and days and (by - nd).days > days:
+                        r.blockers.append(
+                            f"The settlement offer is open for {(by - nd).days} days from receipt, longer than "
+                            f"the {days}-day period the notice allows for payment. The offer would outlive the "
+                            "demand it is attached to. Shorten it.")
                 add_flag("info",
                          f"An early payment discount is offered: INR {fmt_amount(d['net'])} if "
-                         f"received by {fmt_date(d['by']) or '[no date]'}, against the demand of "
+                         f"received within {SCHEMA.discount_days(case) or '[no period]'} days of receipt of the "
+                         f"notice, against the demand of "
                          f"INR {fmt_amount(base)}. It is worded as a without-prejudice settlement "
                          "offer and does not reduce the sum demanded. Confirm the offer and the "
                          "figure are approved before the notice goes out.")
@@ -1095,7 +1124,7 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         blocks, text = draft_blocks, draft_text
         if not blocks:
             _, blocks = DRAFT.build(kind, case, draft_notes)
-            text = DRAFT.to_text(kind, case)
+            text = DRAFT.to_text(kind, case).replace("\u2019", "'")
         for n in draft_notes:
             add_flag("crit" if n.startswith(("Template drift", "LATE:")) else "warn", n)
         for l in C.lint(text):

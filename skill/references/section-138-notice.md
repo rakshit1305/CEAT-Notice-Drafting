@@ -25,9 +25,6 @@ dishonour memo ({{DISHONOUR_MEMO_DATE}}), and the 15-day demand period is correc
 - Any part-payments already made, and the resulting balance now demanded
 - Amount demanded (in figures and words)
 - Mode of sending; signatory name and designation
-- Place of jurisdiction / where a complaint would be filed if unresolved — default to
-  where the cheque was presented for payment or CEAT's registered office if the user
-  doesn't specify; ask rather than assume if genuinely unclear
 - Whether CEAT has sent a **prior Section 138 notice to the same drawer** on a different
   cheque (see "Repeat cheque from the same drawer" below)
 
@@ -133,12 +130,6 @@ Mumbai – 400030, serve upon you the following notice:
 
 Please note that a copy of this notice has been retained by us for future reference.
 
-{{JURISDICTION_PARA}}   (optional — include ONLY if a place of jurisdiction was supplied
-or defaulted per "Required inputs" above; use the "Jurisdiction / place of proceedings"
-block from `clause-library.md`, filling {{JURISDICTION_PLACE}}. If no jurisdiction was
-supplied or defaulted, omit this paragraph entirely — do not insert a jurisdiction clause
-with no place named, and do not invent a place.)
-
 {{SIGNATORY_BLOCK}}
 ```
 
@@ -154,9 +145,7 @@ with no place named, and do not invent a place.)
       dishonest intention from the start. Non-payment alone is not such a fact.
 - [ ] For a company drawer: directors named as noticees; Section 141 applies.
 - [ ] `⚠` timing flag added (statutory sending window vs bank-memo date).
-- [ ] If a jurisdiction was supplied or defaulted, the Jurisdiction paragraph actually
-      appears in the drafted text (not just recorded as a fact) — and is omitted
-      entirely if no place was supplied.
+- [ ] No jurisdiction paragraph: CEAT's approved Section 138 notice carries none.
 - [ ] No cheque number, date, or other validity-critical detail was invented — every one
       came from the user or is flagged missing.
 - [ ] If this is a repeat cheque from the same drawer: demand confined to this cheque

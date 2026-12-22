@@ -44,7 +44,7 @@ Sir/Madam,
    following revised}} terms: {{REVISED_TERMS}}. Kindly confirm your acceptance on or
    before {{CONFIRM_BY_DATE}}."
    Not renew: "In terms of Clause {{CLAUSE_NO}}, the Company hereby gives notice that it
-   does NOT intend to renew the Agreement, which shall accordingly stand expired/terminated
+   does not intend to renew the Agreement, which shall accordingly stand expired/terminated
    on {{EXPIRY_DATE}} without further notice.")
 
 3. {{WIND_DOWN_PARAGRAPH — for non-renewal}}

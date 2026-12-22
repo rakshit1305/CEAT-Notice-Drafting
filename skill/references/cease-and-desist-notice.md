@@ -65,7 +65,7 @@ Sir/Madam,
    Companies Act, 1956, having its Registered Office at 463, Dr. Annie Besant Road,
    Worli, Mumbai – 400030, engaged in the manufacture and sale of Tyres, Tubes and Flaps.
 
-2. The Company is the proprietor of and exclusively entitled to {{RIGHT_ASSERTED}}. The
+2. The Company is the proprietor of, and exclusively entitled to, {{RIGHT_ASSERTED}}. The
    said rights are valid, subsisting and enforceable, and the Company has not authorised
    you to use them in any manner.
 

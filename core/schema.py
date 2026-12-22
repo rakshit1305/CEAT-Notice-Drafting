@@ -113,6 +113,7 @@ LABELS = {
     "cap_clause": "Provision limiting the claim", "cap_answer": "Why it does not limit this claim",
     "stock_held": "Company's goods held by them (quantity and value)",
     "stock_clause": "Clause keeping the goods the Company's",
+    "dispute_clause": "Arbitration clause in the agreement", "arbitration_seat": "Seat of arbitration",
 }
 
 # What each field MEANS. The model used to receive bare keys such as
@@ -232,7 +233,7 @@ TABLE_COLS = {
     "cheques":  [("no", "Cheque no."), ("date", "Cheque date"), ("amt", "Amount (INR)"),
                  ("bank", "Drawn on (bank & branch)"), ("pres", "Presented on"),
                  ("dis", "Returned unpaid on"), ("reason", "Return reason"),
-                 ("memo", "Bank memo dated")],
+                 ("memo", "Bank memo dated"), ("memo_recd", "Memo received on")],
     "soa":      [("ref", "Invoice / reference"), ("date", "Document date"), ("amt", "Outstanding (INR)")],
     "prices":   [("sku", "Product / SKU"), ("old", "Existing price"), ("nw", "Revised price"),
                  ("pct", "% change")],
@@ -244,7 +245,7 @@ TABLE_COLS = {
     "paras":    [("n", "Para"), ("stance", "Stance"), ("text", "Response")],
     "demands":  [("d", "Demand"), ("resp", "Response"), ("note", "Note")],
 }
-DATE_COLS = {"date", "pres", "dis", "memo"}
+DATE_COLS = {"date", "pres", "dis", "memo", "memo_recd"}
 NUM_COLS = {"amt", "old", "nw"}
 
 # Facts that may be carried per cheque instead of once for the whole notice.
@@ -349,12 +350,13 @@ _JUR_RECOVERY = Q("jur", "Where would CEAT file if this isn't resolved?", ["juri
 # without prejudice, not a reduction of the debt — the wording in the reference
 # files says so, and validate.py refuses a discount that would expire after the
 # demand period or that exceeds the sum demanded.
-_DISCOUNT = Q("discount", "Is an early payment discount being offered, and until when?",
+_DISCOUNT = Q("discount", "Is an early payment discount being offered, and for how long?",
               ["discount_pct", "discount_amt", "discount_by"],
-              hint="Leave blank for none. Give either a percentage or a flat sum, and the date "
-                   "payment must reach the Company by. The discounted figure is calculated, not "
-                   "typed, so it cannot disagree with the principal.",
-              ph="e.g. 5% if paid by 31.10.2026. Or: INR 25,000 off if paid within 10 days.")
+              hint="Leave blank for none. Give either a percentage or a flat sum, and how long the offer "
+                   "is open. The notice states it as a number of days from receipt of the notice (a date "
+                   "is counted from the notice date). The discounted figure is calculated, not typed, so "
+                   "it cannot disagree with the principal.",
+              ph="e.g. 5% if paid within 7 days. Or: INR 25,000 off if paid within 10 days.")
 
 QUESTIONS: dict[str, list[Q]] = {
     "s138": _PARTY + [
@@ -385,7 +387,7 @@ QUESTIONS: dict[str, list[Q]] = {
                "criminal section (BNS 316(2)/318(4)) unless the facts written here support it.",
           ph="e.g. the cheque was drawn on an account closed on 02.04.2026, two months before it was "
              "issued; orders worth INR 9 lakh were placed in the week the shop was shut"),
-        _JUR, _PRIOR, _PRIOR_DET] + _SEND,
+        _PRIOR, _PRIOR_DET] + _SEND,
 
     "recovery": _PARTY + [
         Q("dealing", "What is the dealing — how did the relationship arise?", ["relationship"],
@@ -503,7 +505,7 @@ QUESTIONS: dict[str, list[Q]] = {
                "If it does apply, reduce the demand to the cap and say so here.",
           ph="e.g. Clause 16.2 caps damages for delay; this is a demand for the price of goods "
              "delivered, which the clause does not reach"),
-        _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
+        _DISCOUNT, _PRIOR, _PRIOR_DET] + _SEND,
 
     "termination": _PARTY + [
         Q("agr", "Which agreement is being terminated, what does it govern, and under which clause?",
@@ -546,7 +548,7 @@ QUESTIONS: dict[str, list[Q]] = {
                "If it does apply, reduce the demand to the cap and say so here.",
           ph="e.g. Clause 16.2 caps damages for delay; this is a demand for the price of goods "
              "delivered, which the clause does not reach"),
-        _DISCOUNT, _JUR, _PRIOR, _PRIOR_DET] + _SEND,
+        _DISCOUNT, _PRIOR, _PRIOR_DET] + _SEND,
 
     "renewal": _PARTY + [
         Q("agr", "Which agreement, when does it expire, and which clause governs renewal?",
@@ -848,6 +850,17 @@ def discount(case: dict, demanded) -> dict | None:
         # A discount at or above the sum demanded is an error, not an offer.
         return dict(pct=pct, off=off, net=None, by=by, bad=True)
     return dict(pct=pct, off=round(off, 2), net=round(base - off, 2), by=by, bad=False)
+
+
+def discount_days(case: dict) -> int | None:
+    """The settlement offer's period from receipt: the days between the notice
+    date and the date entered for the offer (freetext turns "within 7 days"
+    into that date)."""
+    from .words import parse_date
+    by, nd = parse_date(case.get("discount_by")), parse_date(case.get("notice_date"))
+    if not (by and nd) or by <= nd:
+        return None
+    return (by - nd).days
 
 
 def part_paid(case: dict):
