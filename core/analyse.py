@@ -215,7 +215,11 @@ _KIND_RULES = {
         "- cure_period: if the agreement gives a cure or remedy period, use that period (e.g. "
         "\"15 (FIFTEEN) days\"), never a shorter one.\n"
         "- breach_facts carry the particulars: invoice numbers, dates, amounts, reminders sent and "
-        "when. Where several invoices or items are involved, also return them in schedule."),
+        "when. Where several invoices or items are involved, also return them in schedule.\n"
+        "- clause_no is the clause whose obligation was broken, never the clause that sets out the "
+        "cure or remedy procedure. Where several duties were broken, obligation lists each duty with "
+        "its own clause in brackets after it, as the agreement numbers them (e.g. \"hold the goods in "
+        "safe custody (Clause 3.1); insure the goods (Clause 9.1)\")."),
     "termination": (
         "- clause_no is the clause that PERMITS TERMINATION. obligation_clause is the clause that "
         "imposed the obligation broken. They are usually different — never copy one into the other.\n"
@@ -237,6 +241,9 @@ _KIND_RULES = {
         "agreement gives one (e.g. \"return all unused warranty claim forms (Clause 13.1(c))\"). "
         "Only what the other party must do: leave out the Company's own rights, such as "
         "appropriating the deposit.\n"
+        "- stock_clause is the clause that keeps title to the goods with the Company (\"shall remain "
+        "the property of the Company\", \"title shall not pass\"), never the clause that requires a "
+        "stock statement or the return of stock.\n"
         "- ground is \"Breach\" when termination is for a breach; effect_on_receipt is \"Yes\" when "
         "the clause or the user says termination is effective on receipt, and then effective_date "
         "is left out."),
@@ -253,7 +260,10 @@ _KIND_RULES = {
         "the counterparty is a company.\n"
         "- quantities: one row per month or delivery from the schedule or order — period, scheduled, "
         "delivered, pending, due date.\n"
-        "- mitigation: one step per line."),
+        "- mitigation: one step per line, and EVERY step the papers give — applications to "
+        "authorities (passes, permissions), allocations or priorities promised on recovery, "
+        "surveys, salvage, alternative supply — not only the first few. Each step as a sentence "
+        "with its verb (\"A surveyor was appointed on 13.12.2026\"), not a note."),
     "price": (
         "- prices is the SKU-wise table (sku, old, nw, pct). If only one overall percentage is given, "
         "put it in price_change_pct and leave prices empty.\n"
@@ -263,7 +273,10 @@ _KIND_RULES = {
         "variation, threshold, weightage, resulting %). Copy figures; never compute one that is not "
         "given — name what is missing instead.\n"
         "- If the agreement's notice clause asks for notices to be marked for the attention of a "
-        "named officer (e.g. its Director), put that person in attn_name and attn_desig."),
+        "named officer (e.g. its Director), put that person in attn_name and attn_desig.\n"
+        "- open_orders: the quantity on orders accepted and not yet delivered (the open order book), "
+        "with its unit and date where given (e.g. \"3,180 tyres as on 15.12.2026\"). Copy it; never "
+        "compute it."),
     "recovery": (
         "- The amount is the outstanding balance; it must equal the sum of the statement-of-account "
         "rows you return."),
@@ -1197,10 +1210,42 @@ def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found
         if m.get("end_days"):
             put("fm_end_days", str(m["end_days"]),
                 f"Clause {m.get('end_notice')}: notice within {m['end_days']} days of the event ending")
+    # The numbered clauses themselves, so the notice can cite the clause that
+    # carries each duty or part (round five). Read from the papers every time.
+    idx = K.clause_index(docs)
+    if idx and kind in ("breach", "termination", "renewal", "fm", "price", "generic"):
+        v["_clauses"] = idx
+        found.evidence["_clauses"] = f"{len(idx)} numbered clauses read from the attached papers"
     if kind in STOCK_KINDS:
         tc = K.title_clause(docs)
         if tc:
+            # A clause the model gave that says nothing about title (the stock
+            # statement clause, 17.1(b), in the round-five termination) gives
+            # way to the one that does. Never one the person typed.
+            mine = str(v.get("stock_clause") or "").strip()
+            if (mine and not str(case.get("stock_clause") or "").strip() and tc[0] and mine != tc[0]):
+                no_ = re.sub(r"(?i)^clause\s+", "", mine)
+                # "17.1(b)" is read in Clause 17.1
+                said = dict(idx).get(no_, "") or dict(idx).get(re.sub(r"(?:\([a-z0-9]+\))+$", "", no_), "")
+                if said and not K._TITLE_RX.search(said):
+                    v["stock_clause"] = tc[0]
+                    found.evidence["stock_clause"] = (f"the attached agreement keeps the goods the Company's: "
+                                                      f"“{tc[1][:160]}” (Clause {mine} says nothing about title)")
             put("stock_clause", tc[0] or "", f"the attached agreement keeps the goods the Company's: “{tc[1][:160]}”")
+    if kind in ("termination", "breach"):
+        jc = K.jurisdiction_clause(docs)
+        if jc:
+            put("jurisdiction", jc[1], f"Clause {jc[0]} of the attached agreement: the courts at {jc[1]}")
+            if str(v.get("jurisdiction") or case.get("jurisdiction") or "").strip().lower() == jc[1].lower():
+                put("jurisdiction_clause", (jc[0] or "") + (" (exclusive)" if jc[2] else ""),
+                    f"the attached agreement's jurisdiction clause names the courts at {jc[1]}")
+    if kind == "price":
+        for txt in K._text_of(docs):
+            m = re.search(r"(?i)\bopen\s+(?:purchase\s+)?orders?\b[^.\n]{0,120}?\b(\d{1,3}(?:,\d{2,3})+|\d{2,6})\s*"
+                          r"(tyres|tubes|flaps|units|nos\.?)", txt)
+            if m:
+                put("open_orders", f"{m.group(1)} {m.group(2)}", "the open-order quantity in the attached papers")
+                break
     if kind in MONEY_KINDS:
         dc = K.dispute_clause(docs)
         if dc:

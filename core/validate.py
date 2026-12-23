@@ -738,6 +738,26 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
                          "late or non-conforming notice.")
         qty = rows(case, "quantities")
         if qty:
+            # The table and the text must claim the same quantity (round five:
+            # the table totalled 2400 pending, the text said 900 were prevented).
+            kept_, _out = DRAFT.fm_rows(case)
+            split_ = DRAFT.fm_split(case, kept_) if not _out else None
+            pend_ = sum(C.to_float(r.get("pend")) or 0 for r in kept_)
+            told_ = " ".join(str(case.get(k) or "") for k in ("affected", "impact"))
+            prev_ = []
+            for sent_ in C.sentences(told_):
+                if re.search(r"(?i)\b(?:is|are)\s+(?:only\s+)?(?:prevented|affected)\b", sent_) and not re.search(
+                        r"(?i)\bnot\s+(?:be\s+)?(?:prevented|affected)\b", sent_):
+                    # a count, not the end of a size ("11R22.5 tyres", "295/80 R22.5 tyres")
+                    m_ = re.search(r"(?i)(?<![\w.,/-])(\d[\d,]*)(?![\w.,/-])\s*(?:(?:of\s+size\s+)?(?:[\w./-]*\d[\w./-]*\s+)"
+                                   r"{1,3})?(?:tyres?|units?|nos\.?|pcs)\b", sent_)
+                    if m_:
+                        prev_.append(C.to_float(m_.group(1)) or 0)
+            claimed_ = split_["claimed"] if split_ else pend_
+            if prev_ and pend_ and not any(abs(p_ - claimed_) < 0.5 or abs(p_ - pend_) < 0.5 for p_ in prev_):
+                add_flag("warn", f"The quantities table claims {C.fmt_amount(claimed_)} units, but the affected "
+                                 f"obligations say {C.fmt_amount(prev_[0])} are prevented. Make the table and the "
+                                 "text give the same figure, or mark the rows that are not affected.")
             nums = {re.sub(r"[^\d]", "", str(r.get(k) or "")) for r in qty for k in ("sched", "done", "pend")}
             aff_nums = set(re.findall(r"\d{2,}", str(case.get("affected") or "")))
             if len(nums & aff_nums) >= 2:

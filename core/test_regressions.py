@@ -889,15 +889,15 @@ def test_termination_category_breakdown_is_one_list_said_once(facts):
     assert p.index("19 claims were found false") < p.index(
         "The particulars of each of the 19 claims are set out in the Schedule annexed") \
         < p.index("In summary:")
-    assert "(a) in 4 claims (INR 44,100/-), serial no. tampered" in p
-    assert "(b) in 4 claims (INR 73,100/-), duplicate claim" in p
-    assert "and\n" in p and "(e) in 3 claims (INR 27,200/-), wear/damage photos not of the claimed " \
+    assert "(a) in four claims (INR 44,100/-), serial no. tampered" in p
+    assert "(b) in four claims (INR 73,100/-), duplicate claim" in p
+    assert "and\n" in p and "(e) in three claims (INR 27,200/-), wear/damage photos not of the claimed " \
                             "tyre." in p
     # no category is repeated anywhere else in the body, and none is cut off
     body = t.split("Yours faithfully")[0]
     assert body.count("customer mobile number invalid") + body.count(
         "Customer mobile number invalid") == 1
-    assert "in 4 cases" not in body and "INR 44,100/- (Rupees" not in body
+    assert "in 4 cases" not in body and "in four cases" not in body and "INR 44,100/- (Rupees" not in body
     # what the facts say after the breakdown is a paragraph of its own
     after = paras[paras.index(p) + 1]
     assert after.split(". ", 1)[1].startswith("All 19 claims were submitted through your own Portal")
@@ -912,7 +912,7 @@ def test_annexed_schedule_summary_is_a_list_not_a_run_on_sentence():
     t = text("termination", _hosted_termination(schedule=sched))
     assert ("The particulars of each of the 19 claims are set out in the Schedule annexed to this "
             "notice, which forms part of it. In summary:") in t
-    assert "(a) in 7 claims, serial buffed;" in t and "(c) in 6 claims, customer denies purchase." in t
+    assert "(a) in seven claims, serial buffed;" in t and "(c) in six claims, customer denies purchase." in t
     assert "In summary, in" not in t
 
 
@@ -1151,7 +1151,7 @@ def test_cheque_notice_says_it_is_in_time_and_gives_each_presentation_date():
               cheques=[_chq("772104", "350000", "2026-11-24", "2026-11-18"),
                        _chq("772118", "275000", "2026-11-28", "2026-11-24")])
     t = text("s138", c)
-    assert "issued within 30 (thirty) days of receipt of the information from the bank" in t
+    assert "issued within 30 (thirty) days of receipt of that information" in t
     assert "Cheque No. | Presented on | Returned unpaid on" in t and "772104 | 18.11.2026" in t
     assert "Total |  | 6,25,000 |" in t
 
@@ -1272,9 +1272,9 @@ def test_reply_opening_does_not_make_a_firm_reside_and_states_the_record_whole()
     assert "having its place of business at Plot 14" in t and "residing at" not in t
     assert "Proprietary concern operating" not in t
     assert "item was found inspection report" not in t
-    assert "Inspection report TS/PN/2026/118 dated 08.11.2026 records that 3 tyres were accepted" in t
+    assert "Inspection report TS/PN/2026/118 dated 08.11.2026 records that three tyres were accepted" in t
     assert "The items not accepted are accordingly not eligible" in t
-    assert "we state that the 9 rejected tyres are retained" in t
+    assert "we state that the nine rejected tyres are retained" in t
 
 
 def test_figures_beside_money_words_are_written_as_money():
@@ -1306,8 +1306,10 @@ def test_termination_for_convenience_refunds_the_deposit_and_runs_from_the_notic
     assert "Until the Effective Date, the Agreement shall continue" in t
     assert "shall be refunded to you at the final settlement of accounts" in t
     assert "appropriates" not in t and "INR 68,000" not in t
-    # CEAT's approved termination notice carries no jurisdiction paragraph
-    assert "jurisdiction of the courts" not in t
+    # A jurisdiction paragraph only when the agreement or the inputs name a
+    # place (decision of 23.12.2026): this case names Ernakulam
+    assert ("Any legal proceedings arising out of or in connection with this notice shall be subject to the "
+            "jurisdiction of the courts at Mumbai.") in t
     assert "None" not in t and "Kochi – 682018" in t.split("Noticee No. 2")[1].split("Sub:")[0]
     assert not V.validate("termination", _sahyadri()).blockers
 
@@ -1573,7 +1575,7 @@ def test_goods_held_are_the_companys_with_no_lien():
     c = _generic(stock_held="2 tyre changers valued at INR 1,10,000 and 86 tyres of consignment stock "
                             "valued at INR 4,12,000", stock_clause="9.2")
     t = text("generic", c)
-    assert ("are, and remain, the property of the Company under Clause 9.2 of the Agreement: 2 tyre changers "
+    assert ("are, and remain, the property of the Company under Clause 9.2 of the Agreement: two tyre changers "
             "valued at INR 1,10,000/-") in t
     assert "and 86 tyres of consignment stock valued at INR 4,12,000/-" in t
     assert "have no lien over them, nor any other right to retain them" in t
@@ -1706,7 +1708,8 @@ def test_a_loss_entered_as_dues_is_still_called_a_loss():
 
 def test_no_follow_ups_are_asserted_that_are_not_on_record():
     t = text("breach", _konark())
-    assert "Despite the Company's follow-ups" not in t and "The breach subsists." in t
+    assert "Despite the Company's follow-ups" not in t
+    assert "The breach subsists." in t or "The said breaches subsist as on the date of this notice." in t
 
 
 def test_self_help_after_and_keeps_the_sentence_whole():
@@ -1952,7 +1955,7 @@ def test_force_majeure_table_claims_only_the_part_the_facts_say_is_prevented():
              affected="Its December 2026 delivery obligation of 2,400 tyres is affected. Of these, 1,500 tyres "
                       "can be met from the Nashik plant and only 900 tyres of size 11R22.5 16PR are prevented.")
     t = text("fm", c)
-    assert "Less: to be met from the Company's Nashik plant |  |  | 1500 |" in t
+    assert "Less: to be met from the Company's Nashik plant |  |  | 1,500 |" in t
     assert "Affected by the event (claimed) |  |  | 900 |" in t
     assert "performing its December" not in t                    # a sentence with its own verb stands alone
     # "not affected" is not a claim
@@ -2183,7 +2186,7 @@ def test_one_name_for_ceat_after_paragraph_one():
 
 def test_consumer_reply_speaks_as_we():
     t = _r4_text("consumer")
-    assert "We accepted 3 tyres as manufacturing defects" in t
+    assert "We accepted three tyres as manufacturing defects" in t
     assert "CEAT's inspection" not in t and "CEAT accepted" not in t and "CEAT disputes" not in t
 
 
@@ -2222,10 +2225,15 @@ def test_internal_wording_is_a_critical_flag():
 
 
 # ---- A: jurisdiction only where the approved samples carry it ---------------
-def test_jurisdiction_paragraph_only_on_recovery_cnd_and_generic():
-    for name in ("s138", "breach", "termination"):
-        assert "subject to the jurisdiction of the courts" not in _r4_text(name, jurisdiction="Mumbai"), name
-    assert "no jurisdiction paragraph" in _r4_notes("termination")
+def test_jurisdiction_paragraph_where_a_place_is_named():
+    # s138 never; termination and breach when the agreement or the inputs name
+    # a place (decision of 23.12.2026); recovery, cnd and generic as before
+    assert "subject to the jurisdiction of the courts" not in _r4_text("s138", jurisdiction="Mumbai")
+    assert "no jurisdiction paragraph" in _r4_notes("s138", jurisdiction="Mumbai")
+    for name in ("breach", "termination"):
+        assert "subject to the jurisdiction of the courts at Mumbai" in _r4_text(name, jurisdiction="Mumbai"), name
+        assert "jurisdiction of the courts" not in _r4_text(name, jurisdiction=""), name
+    assert "template has no jurisdiction paragraph" in _r4_notes("termination")
     for name in ("recovery", "cnd", "generic"):
         assert "subject to the jurisdiction of the courts" in _r4_text(name), name
 
@@ -2240,7 +2248,7 @@ def test_fm_event_order_and_estimate():
     assert "Each is an event beyond the Company's reasonable control within the meaning of Clause 14.1." in t
     assert "you may, by 7 (seven) days' written notice, cancel" in t and "the Buyer" not in t
     assert "On the Company's present estimate stated in paragraph 6, the event is not expected" in t
-    assert "(a) insurer surveyor appointed on 13.12.2026; and\n   (b) salvage" in t
+    assert "(a) an insurer surveyor was appointed on 13.12.2026; and\n   (b) salvage" in t
     assert "Nashik because the mould" not in t
     assert "only repeat what the affected paragraph says" in _r4_notes("fm")
 
@@ -2378,7 +2386,7 @@ def test_consumer_records_wording_rotates_and_proof_is_put_once():
     assert "We have no record that three vehicles remained off road for about 28 days; the same is denied" in t
     assert "Our records show that the tyres were bought for commercial use." in t
     assert "claim no. WC/PN/2026/3341 was lodged through M/s Sahyadri Tyre House" in t
-    assert "3 tyres accepted as manufacturing defect for an invoice value of INR 1,65,000/- and 9 tyres" in t
+    assert "three tyres accepted as manufacturing defect for an invoice value of INR 1,65,000/- and nine tyres" in t
     for para in t.split("\n\n"):
         assert para.count("strict proof") <= 1, para
     body, _ = D.reply_voice("No CEAT record provided confirms the sale. No CEAT record provided verifies the "
@@ -2433,10 +2441,12 @@ def test_generic_particulars_are_set_out_once_in_a_schedule():
     assert "CL/EQ/2023/0447" not in body and "294000" not in body and "2,94,000" not in body
     assert "the CEAT equipment set out in Part A of the Schedule was still lying at the premises;" in body
     assert "as on 30.11.2026 is as set out in Part B of the Schedule. No sales have been reported" in body
-    assert ("The following goods in your possession are, and remain, the property of the Company under Clause 1.2 "
-            "of the Agreement, namely:\n   (a) the equipment on loan still lying at the premises, as set out in "
-            "Part A of the Schedule; and\n   (b) the unsold consignment stock lying at the premises, as set out in "
-            "Part B of the Schedule.") in body
+    # each part under its own clause since round five (the facts put the
+    # consignment stock under Clause 4.1)
+    assert ("The following goods in your possession are, and remain, the property of the Company, namely:\n"
+            "   (a) the equipment on loan still lying at the premises, as set out in Part A of the Schedule (Clause "
+            "1.2 of the Agreement); and\n   (b) the unsold consignment stock lying at the premises, as set out in "
+            "Part B of the Schedule (Clause 4.1 of the Agreement).") in body
     assert "(a) hand over to the Company the equipment set out in Part A of the Schedule;" in body
     assert ("(b) hand over to the Company all unsold consignment stock lying at the premises, as set out in Part B "
             "of the Schedule;") in body
@@ -2625,3 +2635,476 @@ def test_generic_consequences_as_the_testers_typed_them_keep_one_proceedings_lim
     assert ("the Company will initiate appropriate legal proceedings before the competent courts at Coimbatore "
             "for recovery of possession of the equipment and consignment stock, claim compensation for the period"
             ) in para, para
+
+
+# ======================================================== round five ===
+# "CEAT Legal Open Gaps To Fix" (22.12.2026), rebuilt in core/fixtures_round5.py.
+from core import fixtures_round5 as R5                          # noqa: E402
+from core import clauses as K                                   # noqa: E402
+
+
+def _r5(name, **kw):
+    kind, c = R5.CASES[name]
+    c = copy.deepcopy(c)
+    c.update(kw)
+    return kind, c
+
+
+def _r5_text(name, **kw):
+    return text(*_r5(name, **kw)).replace("\u201c", '"').replace("\u201d", '"')
+
+
+def _r5_notes(name, **kw):
+    kind, c = _r5(name, **kw)
+    notes = []
+    D.build(kind, c, notes)
+    return " | ".join(notes)
+
+
+class _Doc:
+    def __init__(self, text):
+        self.text = text
+
+
+@pytest.mark.parametrize("name", sorted(R5.CASES))
+def test_round_five_tester_defects_are_gone_and_approved_wording_stays(name):
+    t = _r5_text(name)
+    left = [b for b in R5.BAD.get(name, []) if b in t]
+    gone = [k for k in R5.KEEP.get(name, []) if k not in t]
+    assert not left, f"{name}: still prints {left}"
+    assert not gone, f"{name}: lost {gone}"
+
+
+# ---- A: finishing rules -----------------------------------------------------
+def test_numbers_one_to_nine_are_words_in_running_text():
+    f = lambda t: C.finish(t, "cnd")                                    # noqa: E731
+    assert f("this notice is given on 16.12.2026, 4 days later.").endswith("16.12.2026, four days later.")
+    assert f("tables for 7 CEAT products, 14 product photographs") == \
+        "tables for seven CEAT products, 14 product photographs"
+    assert f("7 CEAT products were copied.") == "Seven CEAT products were copied."
+    assert f("and 9 tyres were rejected: 4 for under-inflation") == "and nine tyres were rejected: four for under-inflation"
+    # references, units, money, the "N (words)" form and lists of references stay
+    for keep in ("Noticee Nos. 2 and 3, Mr. X", "under Clause 9 of the Agreement", "Section 9 of the Act",
+                 "Plot 9, Khurda", "within 7 (seven) days", "2 nos. of boards", "at 9 am", "INR 5 lakh",
+                 "stated in paragraph 6 above", "Clauses 3.1, 9 and 11", "size 9.00-20 16PR", "Shop No. 7-8"):
+        assert f(keep) == keep, keep
+    assert f("between 2 and 3 weeks") == "between two and three weeks"
+    # quoted words are the other side's and stay
+    assert "\u201c3 year warranty\u201d" in f('the words "3 year warranty" on the card')
+
+
+def test_trade_mark_spelling_and_pin_codes():
+    assert C.trade_mark("the Company's registered trademarks") == "the Company's registered trade marks"
+    assert C.trade_mark("TRADEMARK") == "TRADE MARK" and C.trade_mark("Trade Marks Act") == "Trade Marks Act"
+    assert C.pin_dash("Ludhiana 141003, Punjab") == "Ludhiana \u2013 141003, Punjab"
+    assert C.pin_dash("Ludhiana - 141003") == "Ludhiana \u2013 141003"
+    assert C.pin_dash("Cheque 772118 and Invoice 123456") == "Cheque 772118 and Invoice 123456"
+    t = _r5_text("cnd")
+    assert "Ludhiana \u2013 141003, Punjab" in t.split("Sub:")[0]        # the address block too
+    assert "trademark" not in t.lower().replace("trade mark", "")
+
+
+def test_a_bare_money_figure_after_value_is_written_as_money():
+    assert C.slips("The declared value of the said six consignments is 4120000. You did not") == \
+        "The declared value of the said six consignments is INR 41,20,000/-. You did not"
+
+
+def test_salutation_follows_the_addressee():
+    assert "\nDear Sir,\n" in _r5_text("cnd")                        # Mr. Harpreet Singh Sandhu
+    assert "\nDear Sir,\n" in _r5_text("generic")                    # Mr. R. Selvakumar
+    assert "\nDear Madam,\n" in _r5_text("generic", noticee_name="Mrs. Annie Joseph")
+    # (the firm name says "a proprietary concern of Mr. R. Selvakumar", so a
+    # name the papers do not mention)
+    assert "\nSir/Madam,\n" in _r5_text("generic", noticee_name="K. Ramesh")
+    assert "\nDear Sir/Madam,\n" in _r5_text("cnd", noticee_name="K. Ramesh", firm_name="M/s Ramesh Tyres")
+    assert "\nDear Sir/Madam,\n" in _r5_text("consumer")             # "A. K. Pathak, Advocate"
+    assert "\nDear Madam,\n" in _r5_text("consumer", advocate_name="Ms. A. K. Pathak")
+    assert "\nSir/Madam,\n" in _r5_text("s138") and "\nSir/Madam,\n" in _r5_text("breach")
+
+
+# ---- B: breach ----------------------------------------------------------------
+def test_breach_cites_each_duty_to_its_own_clause():
+    t = _r5_text("breach")
+    para = next(p for p in t.split("\n\n") if "you were required" in p)
+    assert para.startswith("4. Under Clause 3.1 of the Agreement, you were required to hold")
+    assert "Under Clause 9.1, you were required to take out and maintain" in para
+    assert "at your own cost" in para and "at its own cost" not in t
+    assert "Under Clause 11.1, you were required not to sub-contract" in para
+    assert "Ref: Transport Services Agreement dated 15.04.2025 \u2014 Clauses 3.1, 9.1, 11.1 and 12.1." in t
+    # without the agreement the duties stay under the one clause, said as a
+    # sentence, with a note to check
+    t2 = _r5_text("breach", _clauses=[])
+    assert "In terms of Clause 12.1 of the Agreement, you were required to hold" in t2
+    assert "your obligations were as follows" not in t2 and "at your own cost" in t2
+    assert "several duties, all cited to the one clause" in _r5_notes("breach", _clauses=[])
+    # a "(Clause N)" after each duty works without the agreement
+    tagged = ("you were required to hold the goods in safe custody (Clause 3.1); to insure the goods at its own "
+              "cost (Clause 9.1); and not to sub-contract the services (Clause 11.1)")
+    t3 = _r5_text("breach", _clauses=[], obligation=tagged)
+    assert "Under Clause 3.1 of the Agreement, you were required to hold the goods in safe custody." in t3
+    assert "Under Clause 9.1, you were required to insure the goods at your own cost." in t3
+
+
+def test_clause_for_needs_a_clear_match():
+    idx = R5._TSA
+    assert C.clause_for("not to sub-contract the whole or any part of the services", idx) == "11.1"
+    assert C.clause_for("insurance policy renewal", idx) in ("9.1", "")
+    assert C.clause_for("pay", idx) == ""
+
+
+def test_breach_cure_leaves_out_money_and_reads_after_by():
+    t = _r5_text("breach")
+    cure = t[t.index("You are hereby called upon to remedy"):].split("\n\n")[0]
+    assert cure.startswith("You are hereby called upon to remedy/cure the aforesaid breach within 30 (THIRTY) days "
+                           "from the date of receipt of this notice, by:\n   (a) maintaining the insurance")
+    assert "making good" not in cure and "41,20,000" not in cure
+    assert "Separately, and in addition to curing the breach" in t
+    assert "Left out of the cure because the money is claimed separately" in _r5_notes("breach")
+    # steps in the plain form keep "to:"; "-ing" steps among them take the plain form
+    t2 = _r5_text("breach", cure_steps="reinstate the insurance; ceasing sub-contracting and confirming compliance")
+    assert ("and for that purpose to:\n   (a) reinstate the insurance; and\n   (b) cease sub-contracting and "
+            "confirm compliance.") in t2
+    # one comma list of "-ing" steps loses only its money part
+    t3 = _r5_text("breach", cure_steps=R4_BREACH_STEPS)
+    assert ", by maintaining the insurance required under Clause 9.1, furnishing the policy or renewal and " \
+           "ceasing sub-contracting" in t3 and "addressing the loss" not in t3
+
+
+R4_BREACH_STEPS = ("remedy the breach by maintaining the insurance required under Clause 9.1, furnishing the policy "
+                   "or renewal, ceasing sub-contracting without the Company's prior written consent, and addressing "
+                   "the loss of INR 41,20,000/- for the six consignments destroyed in the fire")
+
+
+def test_base_verb():
+    for g, b in (("maintaining", "maintain"), ("ceasing", "cease"), ("making", "make"), ("submitting", "submit"),
+                 ("furnishing", "furnish"), ("removing", "remove"), ("addressing", "address"),
+                 ("creating", "create"), ("issuing", "issue"), ("settling", "settle"), ("adding", "add")):
+        assert C.base_verb(g) == b, g
+    assert C.step_to_base("ceasing sub-contracting, including at any godown, and confirming it") == \
+        "cease sub-contracting, including at any godown, and confirm it"
+
+
+def test_breach_subsists_is_its_own_paragraph_after_a_long_account():
+    t = _r5_text("breach")
+    assert "\n\n8. The said breaches subsist as on the date of this notice.\n\n" in t
+    assert "07.12.2026. The breach subsists." not in t
+
+
+# ---- C: termination -------------------------------------------------------------
+def test_termination_states_the_sum_it_demands_and_cites_the_title_clause():
+    t = _r5_text("termination")
+    assert ("(a) pay all amounts then due to the Company (Clause 17.1(a)), being INR 3,18,000/- (Rupees Three Lakh "
+            "Eighteen Thousand Only);") in t
+    assert "and to pay the said sum of INR 3,18,000/-" in t
+    n = _r5_notes("termination")
+    assert "was not stated earlier in the notice" in n
+    # 17.1(b) is the stock statement clause; 10.3 keeps title with the Company
+    assert "the property of the Company under Clause 10.3 of the Agreement: approximately 240 units of unsold " \
+           "CEAT stock. You hold" in t
+    assert "the wind-down relies on it for another obligation" in n
+    assert "statement to be called for" not in t and "at dealer" not in t
+    # no item asking for the dues: the dues are called for in the wind-down
+    # paragraph, so the closing's "said sum" has something to point to
+    t2 = _r5_text("termination", wind_down="submit a statement of unsold Company stock (Clause 17.1(b))")
+    assert "you are called upon to clear all outstanding dues of INR 3,18,000/-" in t2
+    assert "and to pay the said sum of INR 3,18,000/-" in t2
+
+
+def test_termination_and_breach_jurisdiction_when_a_place_is_named():
+    t = _r5_text("termination")
+    assert ("Any legal proceedings arising out of or in connection with this notice shall be subject to the "
+            "exclusive jurisdiction of the courts at Ernakulam, in terms of Clause 21.1 of the Agreement.") in t
+    assert "template has no jurisdiction paragraph" in _r5_notes("termination")
+    t2 = _r5_text("breach", jurisdiction="Mumbai, Clause 21.1")
+    assert "subject to the jurisdiction of the courts at Mumbai, in terms of Clause 21.1 of the Agreement." in t2
+    assert "jurisdiction of the courts" not in _r5_text("breach", jurisdiction="")
+    assert "jurisdiction of the courts" not in _r5_text("s138", jurisdiction="Guwahati")
+
+
+def test_clause_readers_for_jurisdiction_index_and_title():
+    d = [_Doc("\n".join(f"{n} {t}" for n, t in R5._DA))]
+    assert K.jurisdiction_clause(d) == ("21.1", "Ernakulam", True)
+    assert [n for n, _ in K.clause_index(d)] == ["10.3", "16.2", "17.1", "21.1"]
+    # "shall not pass to the Dealer" keeps title with the Company
+    assert K.title_clause(d)[0] == "10.3"
+    assert K.jurisdiction_clause([_Doc("22.1 Disputes shall be referred to arbitration seated at Chennai.")]) is None
+
+
+def test_analysis_reads_the_clauses_jurisdiction_and_title_from_the_agreement():
+    d = [_Doc("\n".join(f"{n} {t}" for n, t in R5._DA))]
+    f = A.Found(values={"stock_clause": "17.1(b)"})
+    out = A._clause_facts("termination", {}, d, f).values
+    assert out["_clauses"][0][0] == "10.3"
+    assert out["jurisdiction"] == "Ernakulam" and out["jurisdiction_clause"] == "21.1 (exclusive)"
+    assert out["stock_clause"] == "10.3"                   # the model's 17.1(b) says nothing about title
+    # what the person typed is never replaced
+    out2 = A._clause_facts("termination", {"stock_clause": "17.1(b)", "jurisdiction": "Kochi"}, d,
+                           A.Found(values={})).values
+    assert "stock_clause" not in out2 and "jurisdiction" not in out2
+    p = A._clause_facts("price", {}, [_Doc("Open orders accepted and not yet delivered: 3,180 tyres as on "
+                                           "15.12.2026.")], A.Found(values={})).values
+    assert p["open_orders"] == "3,180 tyres"
+
+
+# ---- D: generic -----------------------------------------------------------------
+def test_generic_consequences_go_to_proceedings_and_say_you():
+    t = _r5_text("generic")
+    para = next(p for p in t.split("\n\n") if "If the demanded return" in p)
+    assert "the Company shall initiate appropriate legal proceedings for recovery of possession of its equipment" \
+        in para
+    assert "during which you have retained" in para and "the Dealer" not in para
+    assert "without prejudice to the Company's rights under" not in para
+    assert ("\nAny legal proceedings arising out of or in connection with this notice shall be subject to the "
+            "jurisdiction of the courts at Coimbatore.") in t
+    # recovery and cease-and-desist keep the approved opener
+    assert "Without prejudice to the Company's other rights, any legal proceedings" in _r4_text("recovery")
+
+
+def test_consent_is_only_a_permission_right_before_the_words():
+    assert C.no_self_help("Hand over the stock and permit the Company to take back possession of the goods.") == \
+        "Hand over the stock and permit the Company to take back possession of the goods."
+    assert "allow the Company's representatives to take back possession" in C.no_self_help(
+        "You shall allow the Company's representatives to take back possession of the goods.")
+    assert C.no_self_help("If the goods are not returned, the Company will take steps to take back possession of "
+                          "them.") == ("If the goods are not returned, the Company shall initiate appropriate legal "
+                                       "proceedings for recovery of possession of them.")
+
+
+def test_generic_goods_parts_each_cite_their_own_clause():
+    t = _r5_text("generic")
+    assert ("The following goods in your possession are, and remain, the property of the Company, namely:\n"
+            "   (a) the equipment on loan still lying at the premises, as set out in Part A of the Schedule "
+            "(Clause 1.2 of the Agreement); and\n   (b) the unsold consignment stock lying at the premises, as set "
+            "out in Part B of the Schedule (Clause 4.1 of the Agreement).") in t
+    # read from the typed facts when no agreement is attached
+    assert "(Clause 4.1 of the Agreement)" in _r5_text("generic", _clauses=[])
+
+
+# ---- E: other types ---------------------------------------------------------------
+def test_price_reason_and_open_orders():
+    t = _r5_text("price")
+    assert 'On account of the increase in the Composite Raw Material Index ("CRMI"), and in terms of Clause 7.3' in t
+    assert "This includes the open orders for 3,180 tyres accepted and not yet delivered as on 15.12.2026." in t
+    t2 = _r5_text("price", pre_orders="honoured at existing prices")
+    assert "The orders accepted and not yet delivered amount to 3,180 tyres as on 15.12.2026" in t2
+
+
+def test_fm_table_claims_only_the_affected_rows():
+    t = _r5_text("fm")
+    assert "December 2026 - 11R22.5 16PR, Ambernath | 900 | 0 | 900 |" in t
+    assert "Nashik" not in t.split("in respect of the following quantities:")[1].split("\n\n")[0]
+    assert "Left out of the quantities table as not affected by the event" in _r5_notes("fm")
+    # totals are grouped
+    t2 = _r5_text("fm", quantities=[dict(period="December 2026", sched="2400", done="0", pend="2400",
+                                         due="24.12.2026"),
+                                    dict(period="January 2027", sched="1200", done="0", pend="1200",
+                                         due="24.01.2027")], affected="Deliveries of 3,600 tyres are prevented.")
+    assert "Total | 3,600 | 0 | 3,600 |" in t2 and "| 2,400 |" in t2
+    # the table and the text disagree: a warning
+    c = copy.deepcopy(R5.fm)
+    c["quantities"] = [dict(period="December 2026", sched="600", done="0", pend="600", due="24.12.2026")]
+    assert "quantities table claims 600 units, but the affected obligations say 900" in flags("fm", c)
+
+
+def test_fm_fragments_are_sentences_and_ref_cites_the_notice_sub_clause():
+    t = _r5_text("fm")
+    assert "(a) a surveyor was appointed on 13.12.2026; and\n   (b) salvage and de-watering are being carried out " \
+           "under survey." in t
+    assert "02.01.2027. This estimate is subject to the Collector's order being lifted." in t
+    assert "this notice is given on 16.12.2026, four days later." in t
+    assert "Ref: Supply Agreement dated 01.04.2025 \u2014 Clause 14.2." in t
+    assert C.verbless_to_sentence("Estimate subject to the order being lifted.") == \
+        "The estimate is subject to the order being lifted."
+    assert C.verbless_to_sentence("the surveyor's report was received") == "the surveyor's report was received"
+
+
+def test_cnd_field_visit_and_duplicate_undertaking():
+    t = _r5_text("cnd")
+    assert ("The Company has learnt as follows. During a field visit to M/s Trident Tyre Mart, Shop No. 7-8, Gill "
+            "Road, Near Bhattian Chowk, Ludhiana \u2013 141003, Punjab, on 28.11.2026, the following was observed: "
+            "the fascia board") in t
+    assert "undertaking confirming compliance" not in t
+    assert "confirm in writing that you have ceased the said acts" in t
+    assert "provide a written undertaking confirming compliance" in _r5_notes("cnd")
+
+
+def test_s138_dealer_label_and_memo_dates_are_sentences():
+    t = _r5_text("s138")
+    assert ("3. That Noticee No. 1 has at all material times been a dealer of the Company at Guwahati, under Dealer "
+            "Code CEAT/E/GHY/0318, on credit terms of 30 (thirty) days from the date of invoice.") in t
+    assert ("That the bank's return memos in respect of the said cheques, dated 20.11.2026 and 30.11.2026 "
+            "respectively, were received by the Company on or after those dates, and this notice is issued within "
+            "30 (thirty) days of receipt of that information") in t
+    # with the dates of receipt given, those are stated instead
+    assert "received by the Company on 21.11.2026 and 01.12.2026 respectively" in _r4_text("s138")
+
+
+def test_consumer_reply_counts_are_words():
+    t = _r5_text("consumer")
+    assert "nine tyres" in t and " 9 tyres" not in t and " 3 tyres" not in t
+
+
+def test_a_third_person_duty_is_said_to_you_without_a_lead_in():
+    # "The Transporter was required to …" is "you were required to …" in the
+    # notice: no "your obligations were as follows:" before it (round five recheck)
+    t = text("breach", _konark())
+    assert ("In terms of Clauses 9.1 and 11.1 of the Agreement, you were required to maintain, at your own cost, a "
+            "goods-in-transit policy.") in t
+    assert "your obligations were as follows" not in t
+
+
+def test_duty_tags_naming_the_cited_clause_are_not_repeated():
+    ob = "you were required to hold the goods in safe custody (Clause 9.1); to insure the goods at its own cost (Clause 9.1)"
+    t = _r5_text("breach", _clauses=[], obligation=ob, clause_no="9.1")
+    assert ("In terms of Clause 9.1 of the Agreement, you were required to hold the goods in safe custody; and to "
+            "insure the goods at your own cost.") in t
+    # tags naming other clauses carry something and stay
+    ob2 = ("you were required to hold the goods in safe custody (Clause 3.1); to insure the goods (Clause 9.1); and "
+           "not to sub-contract the services")
+    assert "safe custody (Clause 3.1); to insure the goods (Clause 9.1); and not to sub-contract" in \
+        _r5_text("breach", _clauses=[], obligation=ob2, clause_no="9.1")
+    assert "insure the goods (Clause 9.1)" in _r5_text("breach", _clauses=[], obligation="insure the goods (Clause 9.1)",
+                                                      clause_no="9.12")
+
+
+# ---- round five, recheck: a second reading of the changes ------------------
+def test_recheck_numbers_leave_dates_units_names_and_quotes_alone():
+    f = lambda t: C.finish(t, "breach")                                 # noqa: E731
+    for keep in ("since 5 October 2026", "on 9 December 2026", "a rise of 5 per cent", "with 8 metres of hose",
+                 "a 8 x 4 board", "between 5 and 6 pm", "at 5 Mall Road", "the dealer, 3 Star Tyres", "about 5 to 6 kg"):
+        assert f(keep) == keep, keep
+    assert f("1 Jan 2027 was the date") == "1 Jan 2027 was the date"
+    # a figure after a closing quote is not the start of a sentence
+    assert f('you used the mark "CEAT" 5 times') == "you used the mark \u201cCEAT\u201d five times"
+    assert f("this notice is given on 16.12.2026, 4 days later.").endswith("four days later.")
+
+
+def test_recheck_trade_mark_keeps_title_case_and_pin_dash_skips_references():
+    assert C.trade_mark("the Trademarks Act") == "the Trade Marks Act"
+    assert C.trade_mark("the Trademark CEAT") == "the Trade Mark CEAT"
+    assert C.trade_mark("Trademark rights are") == "Trade mark rights are"
+    for keep in ("Job Card 412345", "Invoices 412345", "Cheques 412345 and 412346", "Lot 412345", "Pincode 141003",
+                 "Rs 141003"):
+        assert C.pin_dash(keep) == keep, keep
+    assert C.finish('the card read "Ludhiana 141003"', "cnd") == "the card read \u201cLudhiana 141003\u201d"
+    assert C.pin_dash("at Ludhiana 141003, Punjab") == "at Ludhiana \u2013 141003, Punjab"
+
+
+def test_recheck_counts_are_not_money():
+    assert C.slips("The balance quantity yet to be supplied is 24000. Next") == \
+        "The balance quantity yet to be supplied is 24000. Next"
+    assert C.slips("The amount of tyres lying with you is 12500.") == "The amount of tyres lying with you is 12500."
+    assert C.slips("the value of the stock is 450000.") == "the value of the stock is INR 4,50,000/-."
+
+
+def test_recheck_requests_to_let_the_company_take_the_goods_stay():
+    for keep in ("permit the Company's representatives to visit your premises and take back possession of the stock",
+                 "allow the Company or its representatives to take back possession of the stock",
+                 "permit the Company and its transporters to take back possession of the stock",
+                 "permit the Company to inspect and take back possession of the goods"):
+        assert C.no_self_help(keep) == keep, keep
+    assert "legal proceedings" in C.no_self_help(
+        "If you fail to permit the Company to inspect, the Company will take steps to take back possession of the goods")
+
+
+def test_recheck_fm_notes_become_sentences_and_sentences_stay():
+    v = C.verbless_to_sentence
+    assert v("Surveyor appointed by the insurer on 13.12.2026") == "A surveyor was appointed by the insurer on 13.12.2026"
+    assert v("The Company informed all customers of the delay") == "The Company informed all customers of the delay"
+    assert v("Company diverted 600 tyres to Nashik") == "Company diverted 600 tyres to Nashik"
+    assert v("Movement pass applied for on 14.12.2026;") == "A movement pass was applied for on 14.12.2026;"
+    assert v("priority allocation promised on resumption.") == "a priority allocation was promised on resumption."
+
+
+def test_recheck_plain_verbs_are_words():
+    for g, b in (("insuring", "insure"), ("servicing", "service"), ("writing", "write"), ("filing", "file"),
+                 ("moving", "move"), ("improving", "improve"), ("advertising", "advertise"), ("disclosing", "disclose"),
+                 ("visiting", "visit"), ("monitoring", "monitor"), ("developing", "develop"), ("cancelling", "cancel"),
+                 ("installing", "install"), ("stating", "state"), ("negotiating", "negotiate"), ("adding", "add"),
+                 ("lying", "lie"), ("excusing", "excuse"), ("delivering", "deliver"), ("treating", "treat")):
+        assert C.base_verb(g) == b, g
+    # nouns in "-ing" after "and" are not verbs
+    assert C.step_to_base("maintaining insurance in transit and warehousing") == \
+        "maintain insurance in transit and warehousing"
+    assert C.step_to_base("removing all signage and branding from the premises") == \
+        "remove all signage and branding from the premises"
+
+
+def test_recheck_only_the_loss_leaves_the_cure():
+    keep, gone = C.drop_money_steps(["paying the renewal premium and reinstating the insurance policy",
+                                     "furnishing a bank guarantee of INR 10,00,000/-",
+                                     "making good the loss of INR 41,20,000/-"])
+    assert keep == ["paying the renewal premium and reinstating the insurance policy",
+                    "furnishing a bank guarantee of INR 10,00,000/-"]
+    assert gone == ["making good the loss of INR 41,20,000/-"]
+
+
+def test_recheck_tagged_duties_without_to_are_split():
+    ob = ("hold the goods in safe custody (Clause 3.1); insure the goods at its own cost (Clause 9.1); and not "
+          "sub-contract the services (Clause 11.1)")
+    t = _r5_text("breach", _clauses=[], obligation=ob)
+    assert ("Under Clause 3.1 of the Agreement, you were required to hold the goods in safe custody. Under Clause "
+            "9.1, you were required to insure the goods at your own cost. Under Clause 11.1, you were required not "
+            "to sub-contract the services.") in t
+    assert "read with" not in t.split("Ref:")[1].split("\n")[0]
+
+
+def test_recheck_credit_terms_over_ninety_nine_days():
+    t = _r5_text("s138", background="M/s Brahmaputra Auto LLP, Guwahati, Dealer Code CEAT/E/GHY/0318; credit terms "
+                                    "are 120 days from invoice date")
+    assert "on credit terms of 120 (one hundred twenty) days from the date of invoice" in t
+
+
+def test_recheck_jurisdiction_place_is_a_name_and_exclusive_is_said_once():
+    d = [_Doc("21.1 The courts of competent jurisdiction at Ernakulam shall have exclusive jurisdiction.")]
+    assert K.jurisdiction_clause(d) == ("21.1", "Ernakulam", True)
+    assert K.jurisdiction_clause([_Doc("21.1 The courts at Mumbai and Pune shall have jurisdiction.")])[1] == "Mumbai"
+    assert K.jurisdiction_clause([_Doc("21.1 Subject to the jurisdiction of the courts of the State of Kerala.")]) \
+        is None
+    t = _r5_text("termination", jurisdiction="Ernakulam (exclusive)", jurisdiction_clause="")
+    assert "the exclusive jurisdiction of the courts at Ernakulam." in t and "(exclusive)" not in t
+
+
+def test_recheck_fm_rows_that_cannot_be_diverted_are_claimed():
+    for lab in ("Ambernath, non-divertible", "Ambernath, cannot be diverted", "Ambernath, not divertible"):
+        c = copy.deepcopy(R5.fm)
+        c["quantities"] = [dict(period=lab, sched="600", done="0", pend="600", due="24.12.2026"),
+                           dict(period="Nashik, divertible", sched="300", done="0", pend="300", due="24.12.2026")]
+        kept, out = D.fm_rows(c)
+        assert [r["period"] for r in kept] == [lab] and [r["period"] for r in out] == ["Nashik, divertible"], lab
+
+
+def test_recheck_fm_warning_reads_counts_not_sizes():
+    c = copy.deepcopy(R5.fm)
+    c["affected"] = "Deliveries of 11R22.5 tyres to the Ambernath depot are prevented."
+    assert "quantities table claims" not in flags("fm", c)
+    c["affected"] = "Deliveries of 600 11R22.5 tyres are prevented."
+    assert "quantities table claims 900 units, but the affected obligations say 600" in flags("fm", c)
+
+
+def test_recheck_goods_paragraph_note_dash_and_title_clause():
+    t = _r5_text("termination", stock_held="Tyres - 240 nos, tubes - 120 nos; statement to be called for")
+    assert "Agreement: tyres - 240 nos., tubes - 120 nos. You hold them" in t
+    # the wind-down cites the title clause itself: it stays
+    t2 = _r5_text("termination", _clauses=[], stock_clause="10.3",
+                  wind_down="return all goods, which remain the Company's property (Clause 10.3); pay all amounts "
+                            "then due to the Company (Clause 17.1(a) of the Agreement)")
+    assert "the property of the Company under Clause 10.3 of the Agreement:" in t2
+    # the figure goes after the whole bracket
+    assert ("pay all amounts then due to the Company (Clause 17.1(a) of the Agreement), being INR 3,18,000/- "
+            "(Rupees Three Lakh Eighteen Thousand Only)") in t2
+
+
+def test_recheck_memo_dates_follow_the_cheques():
+    case = dict(notice_date="2026-12-16")
+    t = D.in_time_line(case, [dict(memo="2026-12-05"), dict(memo="2026-11-30")])
+    assert "dated 05.12.2026 and 30.11.2026 respectively" in t
+    t = D.in_time_line(case, [dict(memo="2026-12-05"), dict(memo="2026-12-05"), dict(memo="2026-11-30")])
+    assert "dated 30.11.2026 and 05.12.2026, were" in t and "respectively" not in t
+    t = D.in_time_line(case, [dict(memo_recd="2026-12-06"), dict(memo_recd="2026-12-01")])
+    assert "on 06.12.2026 and 01.12.2026 respectively" in t
+
+
+def test_recheck_several_cease_and_desist_noticees_get_the_samples_salutation():
+    assert D.salutation(dict(noticee_type="Company + directors", noticee_name="M/s X Ltd"), "cnd") == "Dear Sir/Madam,"
+    assert D.salutation(dict(noticee_type="Company + directors", noticee_name="M/s X Ltd"), "generic") == "Sir/Madam,"

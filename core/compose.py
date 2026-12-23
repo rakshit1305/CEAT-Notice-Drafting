@@ -143,6 +143,14 @@ _INR_UNIT = re.compile(r"(?i)(?:INR|Rs\.?|\u20b9)\s*(\d[\d,]*(?:\.\d+)?)(?:/-)?(
 _RAW_MONEY = re.compile(r"(?i)\b(declared value|value|amount|sum|price|cost|loss(?:es)?|dues|balance|credit|"
                         r"refund|compensation|worth|claim(?:ed)?|demand(?:ed)?|outstanding)(\s+(?:of\s+)?)"
                         r"(\d{5,}(?:\.\d{1,2})?)(?!\d|,\d|/|\.\d)(?!" + _RANGE_UNIT + r")")
+# "The declared value of the said six consignments is 4120000" (round five):
+# the figure follows the money word after a few words and a linking verb.
+_RAW_MONEY_IS = re.compile(r"(?i)\b(declared\s+value|value|amount|sum|price|cost|loss(?:es)?|dues|balance|worth)"
+                           r"(\s+(?:of\s+)?[^.;:\d]{0,60}?\s+(?:is|was|are|were|of|at|amounting\s+to|"
+                           r"aggregating(?:\s+to)?|totalling|totaling)\s+)"
+                           r"(\d{5,}(?:\.\d{1,2})?)(?!\d|,\d|/|\.\d)(?!" + _RANGE_UNIT + r")")
+_QTY_WORDS = re.compile(r"(?i)\b(?:quantity|quantities|qty|number|count|volume|tyres?|tubes?|flaps?|units?|nos\.?|"
+                        r"pieces|pcs|sets?|kilomet\w*|kms?|tonnes?|tons|kg|litres?|stock|inventory)\b")
 _BARE_FIG = re.compile(r"(?<![\w/.,\-–])(\d{4,9})(?!\d|,\d|/|\.\d)")
 _MONEY_CUE = re.compile(r"(?i)\b(?:total|value|amount|sum|price|cost|charges?|fees?|service|tax|taxes|gst|cgst|"
                         r"sgst|igst|tds|paid|credited|refund(?:ed)?|compensation|loss|dues|balance|outstanding|"
@@ -220,16 +228,32 @@ _SELF_HELP = (
 
 
 # "Allow the Company to take back possession", "hand over … and permit the
-# Company to lift the stock": the other side is asked to give the goods back.
-# That is a request, not self-help, and is left as written.
-_CONSENT = re.compile(r"(?i)\b(?:permit|allow|enable|let|facilitate|co-?operate|hand\s+over|return|deliver)\b")
+# Company's representatives to visit your premises and lift the stock": the
+# other side is asked to give the goods back. That is a request, not
+# self-help, and is left as written. It takes a permission given to the
+# Company in the same sentence, with no "the Company will" of its own after
+# it: "If the demanded return … is not completed, the Company will take steps
+# to take back possession" is a threat, and the word "return" earlier in the
+# sentence does not make it a request (round five).
+_CONSENT = re.compile(r"(?i)\b(?:permit|allow|enable|let|facilitate|co-?operate\s+with|assist)\s+(?:the\s+Company|"
+                      r"CEAT(?:\s+Limited)?|us)\b")
+_OWN_SUBJECT = re.compile(r"(?i)^(?:and\s+)?(?:the\s+company|we)\b")
+_OWN_VERB = re.compile(r"(?i)\b(?:the\s+company|we|it)\s+(?:will|shall|may|would|can)\b")
 
 
 def no_self_help(t: str) -> str:
     for rx, rep in _SELF_HELP:
         def _sub(m, rep=rep):
+            if _OWN_SUBJECT.match(m.group(0)):
+                return rep
             start = max(t.rfind(".", 0, m.start()), t.rfind(";", 0, m.start())) + 1
-            return m.group(0) if _CONSENT.search(t[start:m.start()]) else rep
+            seg = t[start:m.start()]
+            last = None
+            for c in _CONSENT.finditer(seg):
+                last = c
+            if last and not _OWN_VERB.search(seg[last.end():]):
+                return m.group(0)
+            return rep
         t = rx.sub(_sub, t)
     return t
 
@@ -262,6 +286,19 @@ def slips(t: str, table: bool = False) -> str:
             return m.group(0)
         return f"{m.group(1)}{m.group(2)}INR {fmt_amount(v)}" + ("/-" if float(v).is_integer() else "")
     t = _RAW_MONEY.sub(raw, t)
+
+    def raw_is(m):
+        # "The balance quantity yet to be supplied is 24000", "the amount of
+        # tyres lying with you is 12500": a count, not money.
+        # "the value of the stock" stays money; "amount", "balance" and "sum"
+        # count things as often as rupees.
+        loose = re.match(r"(?i)amount|balance|sum", m.group(1))
+        if (_NOT_MONEY_AFTER.match(m.string[m.end():])
+                or re.search(r"(?i)\b(?:quantity|quantities|qty|number|count|volume)\b", m.group(2))
+                or (loose and _QTY_WORDS.search(m.group(2)))):
+            return m.group(0)
+        return raw(m)
+    t = _RAW_MONEY_IS.sub(raw_is, t)
     t = _figures_near_money(t)
     # "for invoice value INR 1,65,000/-" -> "for an invoice value of INR 1,65,000/-"
     t = re.sub(r"(?i)\b(for\s+)?(invoice|declared)\s+value\s+(?=INR\s)",
@@ -510,10 +547,29 @@ _FINITE = re.compile(r"(?i)\b(?:is|are|was|were|has|have|had|been|deal[st]?|deal
 _CODE = re.compile(r"(?i)\bdealer\s+code\s*(?:no\.?)?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{3,})")
 
 
+_CREDIT_TAIL = re.compile(r"(?i)^\s*(?:on\s+|with\s+)?(?:a\s+)?credit\s+(?:terms?|period)\s+(?:are|is|of)?\s*([1-9]\d{0,2})\s*"
+                          r"(?:\([a-z\s-]+\)\s*)?days?\s+(?:from|of)\s+(?:the\s+)?(?:date\s+of\s+)?invoice(?:\s+date)?\s*\.?\s*$")
+
+
 def _background_sentence(t: str, case, multi: bool) -> tuple[str, str]:
     """"That m/s Brahmaputra Auto LLP, Guwahati, Dealer Code CEAT/E/GHY/0318." is
     a label, not a sentence. Say what it records, or leave it out."""
     body = re.sub(r"(?i)^that\s+", "", t.strip())
+    # "…, Dealer Code CEAT/E/GHY/0318; credit terms are 30 days from invoice
+    # date" (round five): a label and a note, joined by a semicolon. The
+    # "are" in the note made it look like a sentence.
+    head_, _, tail_ = body.partition(";")
+    ct_ = _CREDIT_TAIL.match(tail_) if tail_ else None
+    if ct_ and not _FINITE.search(head_) and _CODE.search(head_):
+        m = _CODE.search(head_)
+        who = "Noticee No. 1 has" if multi else "you have"
+        place = re.search(r",\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s*,\s*dealer\s+code", head_, re.I)
+        at = f" at {place.group(1)}" if place else ""
+        n = int(ct_.group(1))
+        from .normalise import _num_words
+        nw = _num_word(n) if n < 100 else _num_words(n).lower()      # "120 (one hundred twenty)"
+        return (f"That {who} at all material times been a dealer of the Company{at}, under Dealer Code "
+                f"{m.group(1)}, on credit terms of {n} ({nw}) days from the date of invoice.", "")
     if _FINITE.search(body):
         return t, ""
     m = _CODE.search(body)
@@ -548,6 +604,307 @@ def fit_background(raw, case, multi: bool) -> tuple[str, str]:
     return txt, note
 
 
+# "maintaining" -> "maintain", "ceasing" -> "cease", "making good" -> "make
+# good": a step after "to" takes the plain form (round five). English spelling
+# does not say whether a stem takes back its "e" ("insuring" -> "insure",
+# "visiting" -> "visit"), so the endings that always do are ruled, the rest
+# are listed, and anything else keeps the bare stem (recheck: "insur",
+# "servic", "writ" and "fil" were printed).
+_BASE_E = {"mak", "tak", "ceas", "provid", "restor", "stor", "ensur", "secur", "produc", "reinstat", "issu", "remov",
+           "arrang", "receiv", "resum", "giv", "hav", "us", "clos", "replac", "plac", "releas", "purchas", "creat",
+           "complet", "delet", "updat", "not", "quot", "vot", "requir", "acquir", "prepar", "declar", "compar", "shar",
+           "measur", "procur", "cur", "chang", "charg", "engag", "manag", "discharg", "acknowledg", "judg", "settl",
+           "handl", "enabl", "tackl", "continu", "pursu", "argu", "rescu", "valu", "advis", "revis", "caus",
+           "increas", "decreas", "dispos", "expos", "impos", "propos", "refus", "promis", "exercis", "licens",
+           "reduc", "enforc", "forc", "announc", "involv", "resolv", "solv", "serv", "observ", "preserv", "reserv",
+           "achiev", "retriev", "relocat", "alienat", "liquidat", "vacat", "indemnif",
+           # endings that cannot be ruled either way
+           "writ", "cit", "unit", "excit", "invit", "recit", "expedit", "ignit", "promot", "devot", "stor", "restor",
+           "ignor", "explor", "implor", "scor", "ador", "deplor", "postpon", "condon", "aton", "interfer", "adher",
+           "persever", "trad", "persuad", "guid", "oblig", "exchang", "challeng", "rang", "chang", "arrang",
+           "estrang", "sue", "issu", "argu", "continu", "accru", "pursu", "subdu", "queu", "glu", "excus", "abus",
+           "accus", "amus", "confus", "diffus", "fus", "infus", "misus", "perus", "reus", "defus", "overus",
+           "hous", "rous", "arous", "espous"}
+_BASE_NO_E = {"focus", "bias", "canvas", "visit", "credit", "edit", "audit", "deposit", "limit", "exhibit",
+              "inhibit", "prohibit", "profit", "benefit", "monitor", "mentor", "author", "honor", "honour", "labor",
+              "favor", "favour", "anchor", "sponsor", "tailor", "abandon", "summon", "reckon", "pardon", "imprison",
+              "poison", "develop", "envelop", "gallop", "combat", "treat", "repeat", "eat", "heat", "beat", "threat",
+              "defeat", "seat", "float", "coat", "bring", "hang", "belong", "long", "sing", "string", "spring",
+              "swing", "cling", "sting", "fling", "ring", "wing", "bang", "deliver", "consider", "order", "offer",
+              "suffer", "differ", "render", "tender", "surrender", "register", "enter", "alter", "answer", "gather",
+              "cover", "recover", "discover", "remember", "number", "transfer", "refer", "prefer", "confer", "infer",
+              "defer", "deter", "occur", "incur", "recur", "concur", "blur", "stir", "fail", "avail", "detail",
+              "retail", "entail", "curtail", "mail", "sail", "trail", "nail", "rail"}
+_BASE_KEEP_LL = {"install", "recall", "refill", "fulfill", "enroll", "distill", "instill", "forestall", "befall",
+                 "appall", "enthrall", "spell", "sell", "tell", "dwell", "smell", "quell", "yell", "swell", "fill",
+                 "pull", "roll", "call", "fall", "kill", "bill", "drill", "spill", "will", "till", "poll", "toll",
+                 "stall", "dull", "mill", "shell", "compell"}
+_GERUND_NOT_VERB = {"including", "regarding", "concerning", "following", "according", "excluding", "relating",
+                    "bearing", "being", "having", "pending", "notwithstanding", "beginning", "starting", "ending",
+                    "commencing", "during", "remaining", "outstanding", "existing", "corresponding", "carrying"}
+_V = "aeiou"
+
+
+def _needs_e(stem: str) -> bool:
+    if stem in _BASE_NO_E:
+        return False
+    if stem in _BASE_E:
+        return True
+    if len(stem) < 3:
+        return False
+    a, b, c = stem[-3], stem[-2], stem[-1]
+    if c in "cvz" and not stem.endswith(("ck", "zz")):
+        return True                                       # service, move, realize
+    if c == "s" and b in _V + "y" and not stem.endswith(("ss", "us")):
+        return True                                       # disclose, advertise, release, analyse
+    if c == "s" and b in "nrlp":
+        return True                                       # license, endorse, collapse
+    if c in "gb" and b in "rd" or stem.endswith(("dg", "rg")):
+        return True                                       # charge, judge
+    tail2 = stem[-2:]
+    if a not in _V:
+        if tail2 in ("ur", "ut", "id", "ud", "ag", "ok", "ak", "ik", "uk", "um", "om", "im", "am", "in", "ap",
+                     "ib", "ar", "il", "od", "ad", "ub", "ob", "yp", "yl", "ir"):
+            return True                                   # insure, execute, decide, include, manage, invoke …
+        if tail2 == "at":
+            return True                                   # state, locate, terminate
+    if tail2 == "at" and a in "iu":
+        return True                                       # negotiate, evaluate
+    if tail2 == "ir" and a not in "ao":
+        return True                                       # require, acquire
+    if c == "l" and b in "bcdfgkptz":
+        return True                                       # settle, handle, enable
+    return False
+
+
+def base_verb(word: str) -> str:
+    w = str(word or "")
+    lw = w.lower()
+    if not lw.endswith("ing") or len(lw) < 5:
+        return w
+    stem = lw[:-3]
+    if stem.endswith("y"):                                    # "copying" -> "copy"; "lying" -> "lie"
+        stem = {"ly": "lie", "dy": "die", "ty": "tie", "vy": "vie", "bely": "belie", "unty": "untie"}.get(stem, stem)
+    elif len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1] not in _V and not (len(stem) == 3 and stem[0] in _V):
+        if stem[-1] == "l":
+            if stem not in _BASE_KEEP_LL and len(re.findall(r"[aeiou]+", stem[:-1])) >= 2:
+                stem = stem[:-1]                              # "cancelling" -> "cancel"
+        elif stem[-1] not in "sfz":
+            stem = stem[:-1]                                  # "submitting" -> "submit"; "addressing" stays
+    elif _needs_e(stem):
+        stem += "e"
+    return stem[:1].upper() + stem[1:] if w[:1].isupper() else stem
+
+
+_AFTER_VERB_NOT = re.compile(r"(?i)^\s*(?:$|[,.;:)]|(?:from|of|in|at|on|by|for|under|within|across|throughout|"
+                             r"and|or|but|as|which|where|that)\b(?!\s+writing))")
+
+
+def step_to_base(x: str) -> str:
+    """A cure step after "to": "maintaining the insurance … and furnishing the
+    policy" -> "maintain the insurance … and furnish the policy". A word in
+    "-ing" after "and" is a verb only when an object follows it: "in transit
+    and warehousing", "signage and branding" are nouns."""
+    def lead(m):
+        return m.group(1) + base_verb(m.group(2))
+    x = re.sub(r"^(\s*)([A-Za-z]+ing)\b", lambda m: lead(m) if m.group(2).lower() not in _GERUND_NOT_VERB
+               else m.group(0), x)
+    return re.sub(r"(\b(?:and|or)\s+)([a-z]+ing)\b",
+                  lambda m: lead(m) if (m.group(2) not in _GERUND_NOT_VERB
+                                        and not _AFTER_VERB_NOT.match(m.string[m.end():])) else m.group(0), x)
+
+
+_MONEY_STEP_LEAD = re.compile(r"(?i)^\s*(?:mak(?:e|ing)\s+good|pay(?:ing)?|reimburs\w*|compensat\w*|indemnif\w*|"
+                         r"address(?:ing)?\s+the\s+loss|recover\w*\s+the\s+loss|settl\w*\s+the\s+(?:loss|claim))\b")
+_MONEY_WHAT = re.compile(r"(?i)\b(?:loss|losses|damages?|claim(?:ed)?|compensation|the\s+(?:said\s+)?(?:sum|amount)|"
+                         r"dues|value\s+of\s+the\s+(?:goods|consignments?))\b|(?:INR|Rs\.?|\u20b9)\s*\d")
+
+
+def _money_step(p: str) -> bool:
+    """A step that pays the loss claimed separately: "making good the loss
+    of INR 41,20,000/-". Not "paying the renewal premium" (that cures an
+    insurance lapse) and not "furnishing a bank guarantee of INR 10,00,000/-"."""
+    return bool(_MONEY_STEP_LEAD.match(p) and _MONEY_WHAT.search(p))
+
+
+def drop_money_steps(steps: list) -> tuple[list, list]:
+    """Steps that pay money, split out of the cure: a loss claimed separately
+    is not part of curing the breach (round five: "making good the loss of INR
+    41,20,000/-" sat in the cure while the next paragraph said payment does
+    not cure it). A step written as one list of "-ing" actions is split
+    first, so only the money part goes."""
+    keep, gone = [], []
+    for x in steps:
+        parts = re.split(r",\s+(?:and\s+)?(?=[a-z]+ing\b)|\s+and\s+(?=[a-z]+ing\s+(?:the|a|an|all|any|your|its|"
+                         r"their|such|this|that|these|those)\b)", x)
+        if len(parts) > 1 and any(_money_step(p) for p in parts):
+            mine = [p for p in parts if not _money_step(p)]
+            gone += [p for p in parts if _money_step(p)]
+            if mine:
+                keep.append(", ".join(mine[:-1]) + (" and " if len(mine) > 1 else "") + mine[-1]
+                            if len(mine) > 1 else mine[0])
+        elif _money_step(x):
+            gone.append(x)
+        else:
+            keep.append(x)
+    return keep, gone
+
+
+# "surveyor appointed 13.12.2026", "salvage and de-watering being carried out
+# under survey": notes, not sentences (round five, force majeure).
+_PP_FACT = (r"(?:appointed|engaged|deputed|lodged|filed|issued|informed|notified|intimated|submitted|sent|made|"
+            r"arranged|initiated|commenced|started|completed|obtained|sought|applied|requested|placed|received|"
+            r"deployed|mobili[sz]ed|alerted|instructed|approached|moved|shifted|transferred|diverted|promised|"
+            r"offered|granted|allotted|allocated|scheduled|approved|sanctioned|booked|hired|procured|ordered|"
+            r"dispatched|despatched|recorded|reported|conducted)")
+_HAS_FINITE = re.compile(r"(?i)\b(?:is|are|was|were|has|have|had|will|shall|would|can|could|may|must|being|been|"
+                         r"do|does|did)\b")
+
+
+def verbless_to_sentence(x: str) -> str:
+    raw = str(x or "")
+    m_end = re.search(r"(\s*(?:;\s*(?:and|or)|[;.,]))?\s*$", raw)
+    tail = (m_end.group(1) or "") if m_end else ""
+    t = raw[:m_end.start()].strip() if m_end else raw.strip()
+    if not t:
+        return raw
+    cap = t[:1].isupper()
+    # "Estimate subject to the order being lifted": the "being" is the
+    # order's, not the estimate's.
+    m0 = re.match(r"(?i)^(?:the\s+)?(estimate|assessment|restoration|resumption)\s+(?:is\s+)?subject\s+to\b(.*)$", t)
+    m = None if m0 else re.match(
+        r"(?i)^(?:(an?|the)\s+)?((?:[a-z][\w'-]*\s+){0,4}?[a-z][\w'-]*)\s+being\s+(\w+(?:ed|en|t))\b(.*)$", t)
+    if m0:
+        out = f"the {m0.group(1).lower()} is subject to{m0.group(2)}"
+    elif m and not _HAS_FINITE.search(m.group(2)):
+        np_ = ((m.group(1) + " ") if m.group(1) else "") + m.group(2)
+        many = bool(re.search(r"(?i)\band\b|(?<![suil'])s$", m.group(2)))
+        out = f"{np_} {'are' if many else 'is'} being {m.group(3)}{m.group(4)}"
+    else:
+        m = re.match(r"(?i)^(?:(an?|the)\s+)?((?:[a-z][\w'-]*\s+){0,4}?[a-z][\w'-]*)\s+(" + _PP_FACT + r")\b"
+                     r"(?:\s+(?:on\s+)?(\d{2}\.\d{2}\.\d{4}))?(.*)$", t)
+        # "The Company informed all customers …", "Company diverted 600
+        # tyres …": already sentences, with the Company doing it. A note
+        # ("surveyor appointed by the insurer on …") has no object after the
+        # verb (recheck).
+        if m and (re.match(r"(?i)^(?:the\s+)?(?:company|we|ceat|it|they|our\b)", m.group(2))
+                  or not re.match(r"(?i)^\s*(?:$|[,;:.(]|(?:on|by|to|for|under|with|at|in|from|and|as|vide|through|"
+                                  r"via|until|till|since|before|after|during|within|against|over|upon)\b)",
+                                  m.group(5))):
+            return raw
+        if not m or _HAS_FINITE.search(t):
+            m2 = re.match(r"(?i)^(?:the\s+)?(estimate|assessment|restoration|resumption)\s+(?:is\s+)?subject\s+to\b(.*)$", t)
+            if not m2:
+                return raw
+            out = f"the {m2.group(1).lower()} is subject to{m2.group(2)}"
+        else:
+            head = m.group(2)
+            many = bool(re.search(r"(?i)\band\b|(?<![suil'])s$", head))
+            art = m.group(1) or ("" if many else ("an" if re.match(r"(?i)[aeiou]", head) else "a"))
+            if art and re.match(r"[A-Z][a-z]", head):
+                head = head[:1].lower() + head[1:]          # "Surveyor appointed" -> "A surveyor was appointed"
+            when = f" on {m.group(4)}" if m.group(4) else ""
+            out = f"{(art + ' ') if art else ''}{head} {'were' if many else 'was'} {m.group(3)}{when}{m.group(5)}"
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    out = (out[:1].upper() + out[1:]) if cap else (out[:1].lower() + out[1:])
+    return out + tail
+
+
+def _your(t: str) -> str:
+    """The duty is the other side's: "at its own cost", "while in its
+    possession" read "your" (round five: one branch fixed it, the other not)."""
+    t = re.sub(r"(?i)\bat\s+(?:its|his|her|their)\s+own\s+(cost|costs|expense|risk)\b", r"at your own \1", t)
+    return re.sub(r"\b(?:its|his|her|their)\s+(possession|custody|care|control)\b", r"your \1", t)
+
+
+_CLAUSE_STOP = set("""the a an and or of to in on at by for with from any all its his her their your shall will must be
+is are was were not no such said this that these those other each every under within whether which who whom as per
+it during term agreement company ceat limited transporter dealer distributor agent buyer purchaser party parties you
+hereby including include time times clause clauses upon into than then there where when being been have has had
+also only same may can""".split())
+
+
+def _stems(t: str) -> set:
+    return {w[:5] for w in re.findall(r"[a-z][a-z-]{2,}", str(t or "").lower()) if w not in _CLAUSE_STOP}
+
+
+def clause_for(text: str, index) -> str:
+    """The clause of the attached agreement that carries a duty, by the words
+    they share; "" unless one clause is a clear match."""
+    want = _stems(text)
+    if len(want) < 2 or not index:
+        return ""
+    scored = sorted(((len(want & _stems(body)), str(no)) for no, body in index if no), reverse=True)
+    if not scored:
+        return ""
+    best, no = scored[0]
+    second = scored[1][0] if len(scored) > 1 else 0
+    return no if best >= max(3, round(0.35 * len(want))) and best > second else ""
+
+
+_DUTY_TAG = re.compile(r"(?i)\s*\((?:under\s+|see\s+)?clause\s+(\d+(?:\.\d+)*(?:\([a-z0-9]{1,4}\))*)"
+                       r"(?:\s+of\s+the\s+agreement)?\)\s*$")
+
+
+def _duties(t: str) -> list:
+    """[(not?, duty)] from the obligation: the agreement's "The Transporter
+    shall …" sentences, or "you were required to …; to …; and not to …"."""
+    t = strip_end(str(t or ""))
+    sents = sentences(contract_text(t))
+    shall = [_SHALL_ANY.match(strip_end(x)) for x in sents]
+    if shall and all(shall):
+        return [(bool(m.group(1)), strip_end(_shall_rest(m.group(2)))) for m in shall]
+    # "hold the goods in safe custody (Clause 3.1); insure the goods (Clause
+    # 9.1); and not sub-contract … (Clause 11.1)": the form the reading step
+    # asks for — no "to", but each duty carries its clause (recheck).
+    bare = [x for x in re.split(r"(?i);\s*(?:and\s+)?", re.sub(r"(?i)^(?:you\s+were\s+(?:required|obliged|bound)\s+"
+                                                                   r"|you\s+(?:shall|must)\s+)", "", t)) if x.strip()]
+    if len(bare) >= 2 and all(_DUTY_TAG.search(strip_end(x)) for x in bare):
+        out = []
+        for x in bare:
+            mm = re.match(r"(?i)^(not\s+)?(?:to\s+)?(.+)$", x.strip(), re.S)
+            out.append((bool(mm.group(1)), strip_end(mm.group(2))))
+        return out
+    m = re.match(r"(?i)^(?:you\s+were\s+(?:required|obliged|bound)\s+|you\s+(?:shall|must)\s+)?(not\s+)?to\s+(.+)$",
+                 t, re.S)
+    if not m:
+        return []
+    body = (m.group(1) or "") + "to " + m.group(2)
+    out = []
+    for part in re.split(r"(?i);\s*(?:and\s+)?(?=(?:not\s+)?to\s+)", body):
+        mm = re.match(r"(?i)^(not\s+)?to\s+(.+)$", part.strip(), re.S)
+        if not mm:
+            return []
+        out.append((bool(mm.group(1)), strip_end(mm.group(2))))
+    return out
+
+
+def duty_map(case, raw=None) -> list:
+    """[(not?, duty, clause)] for an obligation with two or more duties, each
+    cited to its own clause — from a "(Clause N)" after the duty, or from the
+    attached agreement (`_clauses`). [] unless every duty has a clause and
+    they are not all one clause (round five: safe custody 3.1, insurance 9.1
+    and sub-contracting 11.1 were all cited to the cure clause, 12.1)."""
+    raw = (case or {}).get("obligation") if raw is None else raw
+    f = fitted(case or {}, "obligation", raw)
+    t = strip_end(clean(raw)) if not f else strip_end(f["text"])
+    duties = _duties(t)
+    if len(duties) < 2:
+        return []
+    idx = (case or {}).get("_clauses") or []
+    out = []
+    for neg, d in duties:
+        tag = _DUTY_TAG.search(d)
+        if tag:
+            c, d = tag.group(1), strip_end(d[:tag.start()])
+        else:
+            c = clause_for(d, idx)
+        out.append((neg, d, c))
+    if not all(c for *_, c in out) or len({c for *_, c in out}) < 2:
+        return []
+    return out
+
+
 def fit_obligation(raw, case, tpl: str | None) -> tuple[str, str]:
     """Breach para 3. `tpl` is the approved sentence with {{CLAUSE_NO}} already
     filled and {{OBLIGATION}} still open."""
@@ -557,6 +914,32 @@ def fit_obligation(raw, case, tpl: str | None) -> tuple[str, str]:
     t = strip_clause_suffix(strip_end(clean(raw))) if not f else strip_end(f["text"])
     if not t:
         return "", ""
+    # Each duty under its own clause (round five).
+    dm = duty_map(case, raw)
+    if dm and lead in base:
+        out, prev = [], None
+        for i, (neg, d, c) in enumerate(dm):
+            what = ("not " if neg else "") + "to " + _your(d)
+            if c == prev:
+                out[-1] = strip_end(out[-1]) + ", and " + what + "."
+                continue
+            where = f"Under Clause {c} of the Agreement" if i == 0 else f"Under Clause {c}"
+            out.append(f"{where}, you were required {what}.")
+            prev = c
+        return " ".join(out), ""
+    # "(Clause 9.1)" after every duty when the paragraph already says "In
+    # terms of Clause 9.1": said twice. Tags naming different clauses stay.
+    tags_ = re.findall(r"(?i)\((?:under\s+|see\s+)?clause\s+(\d+(?:\.\d+)*(?:\([a-z0-9]{1,4}\))*)"
+                       r"(?:\s+of\s+the\s+agreement)?\)", t)
+    if tags_ and len(set(tags_)) == 1 and re.search(
+            r"(?<![\d.])" + re.escape(tags_[0]) + r"(?![\d(])", str((case or {}).get("clause_no") or "")):
+        t = re.sub(r"(?i)\s*\((?:under\s+|see\s+)?clause\s+" + re.escape(tags_[0]) + r"(?:\s+of\s+the\s+agreement)?\)",
+                   "", t)
+    note = ""
+    many = _duties(t)
+    if len(many) >= 2 and not (case or {}).get("_clauses"):
+        note = ("The obligation sets out several duties, all cited to the one clause. Check each duty is in that "
+                "clause; with the agreement attached, each is cited to the clause that carries it.")
     mode = (f or {}).get("mode") or shape(t)
     # The clause as the agreement words it ("The Transporter shall collect …
     # The Transporter shall take out …"): the notice says what you were
@@ -569,16 +952,25 @@ def fit_obligation(raw, case, tpl: str | None) -> tuple[str, str]:
         body = base.replace(lead + ".", "you were required " + duties[0] + ".")
         for d in duties[1:]:
             body += " You were also required " + d + "."
-        body = re.sub(r"\b(?:its|his|her|their)\s+(possession|custody|care|control)\b", r"your \1", body)
-        return body, ""
+        return _your(body), note
+    # "you were required to hold …; to take out … at its own cost": already
+    # the sentence — no "your obligations were as follows:" in front of it.
+    # "The Transporter was required to …" is the same once it says "you"
+    # (draft runs house_you on this paragraph afterwards anyway).
+    you_ = house_you(t)[0]
+    if re.match(r"(?i)^you\s+were\s+(?:required|obliged|bound)\s+(?:not\s+)?to\b", you_) and lead + "." in base:
+        # "…; to insure …" as the last of a list reads "…; and to insure …"
+        if not re.search(r"(?i);\s+(?:and|or)\s", you_):
+            you_ = re.sub(r"(?i);\s+((?:not\s+)?to\s)(?!.*;\s+(?:not\s+)?to\s)", r"; and \1", you_)
+        return base.replace(lead + ".", end_stop(_your(lower_first(you_)))), note
     if mode in ("verb", "inline"):
-        return base.replace("{{OBLIGATION}}", lower_first(t)), ""
+        return _your(base.replace("{{OBLIGATION}}", lower_first(t))), note
     if mode == "noun" and lead in base:
-        return base.replace(lead, "your obligations included " + lower_first(t)), ""
+        return _your(base.replace(lead, "your obligations included " + lower_first(t))), note
     # whole sentences, a clause, or anything else: set them out after a colon
     if lead + "." in base:
-        return base.replace(lead + ".", "your obligations were as follows: " + end_stop(cap_first(t))), ""
-    return base.replace("{{OBLIGATION}}", lower_first(t)), ""
+        return _your(base.replace(lead + ".", "your obligations were as follows: " + end_stop(cap_first(t)))), note
+    return _your(base.replace("{{OBLIGATION}}", lower_first(t))), note
 
 
 _SHALL_ANY = re.compile(r"(?i)^(?:the\s+(?:dealer|distributor|noticee|transporter|carrier|agent|c\s*&\s*f\s+agent|"
@@ -797,7 +1189,24 @@ def fit_acts(raw, case, tpl: str | None) -> tuple[str, str]:
         return base.replace("{{OFFENDING_ACTS}}", lower_first(t)), ""
     lead = re.sub(r"\s+that$", "", base.split("{{OFFENDING_ACTS}}", 1)[0].strip())
     # "has learnt the following: At …" ran a colon into whole sentences
-    return (lead + " as follows. " if lead else "") + end_stop(cap_first(t)), ""
+    return (lead + " as follows. " if lead else "") + end_stop(cap_first(field_visit(t))), ""
+
+
+# "At M/s X, Ludhiana, observed during the field visit on 28.11.2026: the
+# fascia board …" — a participle with no subject (round five).
+_VISIT = re.compile(r"(?:(?<=^)|(?<=[.;]\s))At\s+(.{3,220}?),?\s+(?:as\s+)?observed\s+(?:during|at|on)\s+(?:the\s+|a\s+)?"
+                    r"((?:field\s+|market\s+|site\s+|physical\s+)?(?:visit|inspection|verification|survey))"
+                    r"\s+(?:on|dated)\s+(\d{2}\.\d{2}\.\d{4})\s*[:,\-\u2013\u2014]\s*")
+
+
+def field_visit(t: str) -> str:
+    def one(m):
+        what = m.group(2).lower()
+        what = what if re.match(r"(?:field|market|site|physical)\s", what) else what
+        art = "an" if re.match(r"[aeiou]", what) else "a"
+        place = m.group(1).strip().rstrip(",")
+        return f"During {art} {what} to {place}{',' if ',' in place else ''} on {m.group(3)}, the following was observed: "
+    return _VISIT.sub(one, str(t or ""))
 
 
 def same_date(t: str) -> str:
@@ -875,8 +1284,12 @@ def fit_consequences(raw, case, tpl: str | None) -> tuple[str, str]:
         return "", ""
     # The next paragraph reserves the Company's rights; a second reservation
     # inside this one was a tester item.
-    t = strip_end(re.sub(r"(?i),?\s*without\s+prejudice\s+to\s+(?:and\s+reserving\s+)?all\s+(?:its\s+|the\s+Company's\s+|"
-                         r"other\s+)?rights(?:\s+and\s+remedies)?", "", t))
+    # "without prejudice to the Company's rights under the Equipment Loan
+    # Agreement" said it a third time in the generic draft (round five).
+    t = strip_end(re.sub(r"(?i),?\s*(?:and\s+)?without\s+prejudice\s+to\s+(?:and\s+reserving\s+)?(?:all\s+)?"
+                         r"(?:(?:of\s+)?(?:its|the\s+Company['\u2019]s|CEAT['\u2019]s|our)\s+)?(?:other\s+)?"
+                         r"rights(?:\s+and\s+remedies)?(?:\s+(?:under|in\s+terms\s+of)\s+(?:the\s+)?"
+                         r"(?:said\s+)?[A-Z][\w\s]{0,60}?(?:Agreement|Act|law)|\s+(?:in|at)\s+law)?", "", t))
     # Every form below adds the risk clause itself. One typed at the end was
     # printed twice, and it hid the forum from _one_proceedings, so the two
     # "initiate … proceedings" limbs stayed (hosted e2e, 22.12.2026).
@@ -888,6 +1301,8 @@ def fit_consequences(raw, case, tpl: str | None) -> tuple[str, str]:
     # here first, so the merge below sees that limb too (hosted check after
     # deploy, 22.12.2026: the testers' typed answer kept two limbs)
     t = _one_proceedings(no_self_help(t))
+    # "the period during which the Dealer has retained …": the notice says "you"
+    t = house_you(t)[0]
     mode = (f or {}).get("mode") or shape(t)
     i = base.find(", at your entire risk")
     risk = base[i:] if i >= 0 else ", at your entire risk as to costs and consequences."
@@ -2188,6 +2603,8 @@ def _finish_words(t: str) -> str:
     def lead_num(m):
         if m.start() and _ABBREV.search(t[max(0, m.start() - 9):m.start()].rstrip()):
             return m.group(0)                 # "Noticee No. 1 has", "Clause No. 4 of"
+        if _SMALL_UNIT_AFTER.match(m.group(3)) or _SMALL_IN_NAME.match(t[m.end(2):]):
+            return m.group(0)                 # "1 Jan 2027 was …", "3 Star Tyres sold …" (recheck)
         n = int(m.group(2))
         noun = m.group(3)
         if re.fullmatch(_NUM_LEAD_NOUNS, noun, re.I):
@@ -2200,6 +2617,118 @@ def _finish_words(t: str) -> str:
     return t
 
 
+# One to nine in words in running text (round five): "4 days later" ->
+# "four days later", "7 CEAT products" -> "seven CEAT products". A figure that
+# is a reference, a unit, money or one of a list of references stays.
+_SMALL_NUM_RX = re.compile(r"(?<![\w.,/\-\u2013(\u20b9#])([1-9])(?=\s+([A-Za-z][\w\u2019'.-]*))")
+_SMALL_UNIT_AFTER = re.compile(r"(?i)^(?:km|kms|kg|kgs|mm|cm|m|mtrs?|ltrs?|l|hrs?|nos?|pcs|psi|bar|pr|ply|am|pm|"
+                               r"a\.m|p\.m|lakhs?|crores?|thousand|hundred|million|x|\u00d7|by|percent|per\s*cent|"
+                               r"metres?|meters?|litres?|liters?|tonnes?|tons?|kilomet(?:re|er)s?|kilograms?|grams?|"
+                               r"gms?|ft|feet|foot|inch(?:es)?|mt|mts|qtls?|quintals?|sq|cu|o'?clock|"
+                               r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+                               r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\b|\.)")
+# "at 5 Mall Road", "the dealer, 3 Star Tyres": a figure that is part of a name
+# or an address (recheck).
+_SMALL_IN_NAME = re.compile(r"^\s+[A-Z][a-z][\w\u2019'.-]*\s+(?:[A-Z][a-z]|&)|^\s+[A-Z][\w\u2019'.-]*\s+(?:Road|Rd|Street|"
+                            r"St|Marg|Lane|Avenue|Nagar|Colony|Society|Complex|Building|Chowk|Bazaar|Bazar|Market|"
+                            r"Park|Highway|Path|Cross|Main|Layout|Sector|Phase)\b")
+_SMALL_SKIP_BEFORE = re.compile(
+    r"(?i)(?:\b(?:no|nos|rs|inr|para|paras|paragraph|paragraphs|clause|clauses|section|sections|rule|rules|order|"
+    r"article|schedule|part|item|items|page|pages|row|rows|size|class|grade|type|model|batch|lot|version|plot|"
+    r"sector|phase|floor|level|block|wing|gate|shed|unit|zone|ward|stage|tier|round|annexure|exhibit|chapter|"
+    r"form|serial|sr|sl|s|u/s|r/w|noticee|tower|bay|dock|lane|road|street|cross|main|survey|room|flat|shop|door|"
+    r"platform|line|step|point|appendix|table|column|figure|mark|reg|regn|sub-clause|sub-section|proviso)\.?"
+    r"|[\u20b9#/(])\s*$")
+_FUNCTION_CAPS = {"on", "in", "for", "of", "all", "the", "about", "only", "over", "within", "after", "before",
+                  "some", "another", "those", "these", "and", "under", "by", "at", "to", "with", "from", "nearly",
+                  "approximately", "around", "just", "its", "his", "her", "their", "our", "your", "each", "every",
+                  "any", "of", "out", "whereas", "while", "but", "since", "during", "a", "an", "that", "as"}
+
+
+def _small_words(t: str) -> str:
+    """One to nine in words. Run over the whole paragraph so a figure right
+    after a closing quote is not taken for the start of a sentence; the
+    quoted words themselves are the other side's and are left alone."""
+    spans = _quoted_spans(t)
+    out, last = [], 0
+    for m in _SMALL_NUM_RX.finditer(t):
+        s = m.start(1)
+        if any(a <= s < b for a, b in spans):
+            continue
+        out.append(t[last:s])
+        last = m.end(1)
+        done = "".join(out)
+        before = done[-40:]
+        after = t[m.end(1):]
+        keep = (_SMALL_UNIT_AFTER.match(after.lstrip()) or _SMALL_SKIP_BEFORE.search(before)
+                or re.search(r"(?<![\d.])\d{1,3}(?:\.\d{1,3})*(?:\([a-z0-9]{1,4}\))*\s*(?:,|and|&|or|to|-|\u2013|x|\u00d7|by)"
+                             r"\s*$", before)
+                or _SMALL_IN_NAME.match(after))
+        if not keep:
+            # "between 5 and 6 pm", "5 to 6 kg": the range shares its unit
+            rng = re.match(r"\s*(?:-|\u2013|to|and|or|x|\u00d7|by)\s*\d+(?:\.\d+)?\s*", after)
+            keep = bool(rng and _SMALL_UNIT_AFTER.match(after[rng.end():]))
+        pw = re.search(r"([A-Za-z][\w\u2019'.-]*)\s*$", before)
+        if not keep and pw and pw.group(1)[0].isupper() and pw.group(1).rstrip(".").lower() not in _FUNCTION_CAPS:
+            keep = True                     # "Gate 3", "Tower 2", "Noticee 2"
+        if keep:
+            out.append(m.group(1))
+            continue
+        w = _num_word(int(m.group(1)))
+        b = done.rstrip()
+        start = not b or b.endswith("\n") or (b[-1] in ".!?" and not _ABBREV.search(b[-8:]))
+        out.append((w[0].upper() + w[1:]) if start else w)
+    out.append(t[last:])
+    return "".join(out)
+
+
+def trade_mark(t: str) -> str:
+    """"trademark(s)" -> "trade mark(s)", the Act's own spelling (round five).
+    A capital in mid-sentence is a title ("the Trademarks Act" -> "the Trade
+    Marks Act"); at a sentence start only the first word is capitalised."""
+    t = re.sub(r"\bTRADEMARK(S?)\b", r"TRADE MARK\1", t)
+
+    def one(m):
+        if m.group(1) == "t":
+            return "trade mark" + m.group(2)
+        before = t[:m.start()].rstrip()
+        sentence_start = not before or before[-1] in ".!?:\n" or before.endswith(("(", "\u201c", '"'))
+        title = re.match(r"\s+(?:[A-Z]|&)", t[m.end():]) or not sentence_start
+        return ("Trade Mark" if title else "Trade mark") + m.group(2)
+    return re.sub(r"\b([Tt])rademark(s?)\b", one, t)
+
+
+# "Ludhiana 141003" / "Ludhiana - 141003" -> "Ludhiana – 141003", the form the
+# letterhead and every other address in the set uses (round five).
+_PIN_RX = re.compile(r"\b([A-Z][a-z]+)(?:\s*[-\u2013]\s*|\s+)([1-8]\d{5})\b(?![\d/,.]\d)")
+_PIN_NOT_AFTER = {"No", "Nos", "Code", "Ref", "Order", "Invoice", "Cheque", "Claim", "Policy", "Account", "Docket",
+                  "Receipt", "Challan", "Bill", "Memo", "Number", "Reg", "Registration", "Note", "Slip", "Voucher",
+                  "Serial", "Folio", "Ticket", "Complaint", "Case", "Application", "Pin", "Pincode", "Phone",
+                  "Mobile", "Tel", "Fax", "Rupees", "Rs", "Amount", "Total", "Value", "Sum", "Card", "Job", "Lot",
+                  "Batch", "Item", "Part", "Model", "Unit", "Box", "Vehicle", "Truck", "Consignment", "Shipment",
+                  "Booking", "Indent", "Contract", "Tender", "Project", "Waybill", "Quantity", "Qty", "Article",
+                  "Product", "Material", "Customer", "Dealer", "Vendor", "Supplier", "Employee", "Asset", "Tag", "Id",
+                  "Reference", "Transaction", "Txn", "Utr", "Year", "Period", "Plant", "Reading", "Odometer", "Km",
+                  "Kms", "Tyre", "Tyres", "Units", "Report", "Certificate", "Licence", "License", "Permit", "Lr",
+                  "Grn", "Po", "Inspection", "Credit", "Debit", "Entry", "Ledger", "Statement", "Demand", "Draft",
+                  "Instrument", "Security", "Guarantee", "Deposit", "Loan", "Sanction", "Agreement", "Notice"}
+
+
+def pin_dash(t: str) -> str:
+    """A six-figure number after a place name. Not after a word for a
+    document or a thing counted, singular or plural ("Invoices 412345",
+    "Job Card 412345", recheck), and never money ("Rs 141003", "141003/-")."""
+    def one(m):
+        w = m.group(1)
+        if w in _PIN_NOT_AFTER or w.rstrip("s") in _PIN_NOT_AFTER or (w.endswith("es") and w[:-2] in _PIN_NOT_AFTER):
+            return m.group(0)
+        if re.match(r"/-|\s*(?:tyres?|units?|nos?\b|kms?\b|km\b)", t_[m.end():]):
+            return m.group(0)
+        return f"{w} \u2013 {m.group(2)}"
+    t_ = str(t or "")
+    return _PIN_RX.sub(one, t_)
+
+
 def finish(t: str, kind: str = "") -> str:
     """The last pass over a paragraph or list item. See the section comment.
     Words inside quotation marks are the other side's or a witness's, and are
@@ -2209,5 +2738,8 @@ def finish(t: str, kind: str = "") -> str:
         return t
     t = self_ref(t, kind)
     t = _outside_quotes(t, _finish_words)
+    t = _small_words(t)
+    t = _outside_quotes(t, trade_mark)
+    t = _outside_quotes(t, pin_dash)
     t = smart_quotes(t)
     return t

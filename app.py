@@ -1379,7 +1379,17 @@ def read_into_case(kind: str) -> dict:
     case, docs = ss.case[kind], ss.docs[kind]
     found = analyse(kind, case, list(docs.values()))
     applied, evidence = [], {}
+    if docs and "_clauses" not in (found.values or {}):
+        # Papers are attached and none has numbered clauses: the agreement
+        # was taken off or replaced, so its clauses go too. With no papers at
+        # all (a matter restored without them) the last reading stands.
+        case.pop("_clauses", None)
     for k, v in (found.values or {}).items():
+        if k == "_clauses":
+            # The attached agreement's numbered clauses: read from the papers
+            # each time, never typed, so always the latest reading.
+            case["_clauses"] = v
+            continue
         if k not in LABELS and k not in TABLE_COLS:
             continue
         soft = k in (case.get("_defaults") or [])

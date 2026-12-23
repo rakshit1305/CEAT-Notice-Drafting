@@ -171,7 +171,7 @@ _TITLE_RX = re.compile(
     r"held\s+(?:by\s+the\s+\w+\s+)?(?:in\s+trust|on\s+behalf\s+of\s+" + _OURS + r")|"
     r"shall\s+not\s+(?:have|claim|exercise)\s+(?:any\s+)?lien", re.I)
 # Title that passes to the dealer is the opposite of what the notice would say.
-_THEIRS = re.compile(r"(?i)(?:vest|pass)(?:es)?\s+(?:in|to)\s+the\s+(?:dealer|distributor|buyer|purchaser|transporter|"
+_THEIRS = re.compile(r"(?i)(?<!not\s)(?:vest|pass)(?:es)?\s+(?:in|to)\s+the\s+(?:dealer|distributor|buyer|purchaser|transporter|"
                      r"stockist|retailer|customer)")
 
 
@@ -204,4 +204,52 @@ def dispute_clause(docs) -> tuple[str, str] | None:
             m = _SEAT_RX.search(text)
             seat = (m.group(1) or m.group(2) or "").strip() if m else ""
             return cur, seat
+    return None
+
+
+def clause_index(docs, limit: int = 160) -> list[list[str]]:
+    """[[clause number, its text (first 400 characters)], …] for the numbered
+    clauses of the attached papers. Stored on the case as `_clauses`, so the
+    notice can cite the clause that actually carries each duty (round five:
+    three duties were all put under the cure clause, 12.1)."""
+    out, seen = [], set()
+    for cur, text in _units(docs):
+        if not cur or cur in seen:
+            continue
+        seen.add(cur)
+        body = re.sub(r"^(?:clause\s+)?\d+(?:\.\d+)*\b[\s.)]+", "", text.strip(), flags=re.I)
+        out.append([cur, re.sub(r"\s+", " ", body)[:400]])
+        if len(out) >= limit:
+            break
+    return out
+
+
+# "The courts at Ernakulam shall have exclusive jurisdiction", "subject to the
+# exclusive jurisdiction of the courts at/in Ernakulam".
+# The place is a proper name, matched case-sensitively: under (?i) "the
+# courts of competent jurisdiction at Ernakulam" gave the place "competent
+# jurisdiction" (recheck).
+_JUR_PLACE = r"(?:the\s+)?(?:[Cc]ity\s+of\s+)?(?-i:([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?))"
+_JUR_RX = re.compile(r"(?i)\bcourts?\s+(?:of\s+competent\s+jurisdiction\s+)?(?:at|in|of)\s+" + _JUR_PLACE
+                     + r"[^.]{0,60}?\b(?:shall|will)\s+have\s+(exclusive\s+|sole\s+)?jurisdiction|"
+                     r"\b(exclusive\s+|sole\s+)?jurisdiction\s+of\s+(?:the\s+)?(?:competent\s+)?courts?\s+"
+                     r"(?:of\s+competent\s+jurisdiction\s+)?(?:at|in|of)\s+" + _JUR_PLACE)
+_NOT_PLACE = {"State", "India", "Union", "Republic", "Country", "Court", "Courts", "Competent", "Jurisdiction",
+              "Place", "Territory", "Territories", "District", "The"}
+
+
+def jurisdiction_clause(docs) -> tuple[str, str, bool] | None:
+    """(clause number, place, exclusive?) of the agreement's jurisdiction
+    clause. An arbitration seat is not a court's jurisdiction and is left to
+    dispute_clause."""
+    for cur, text in _units(docs):
+        for sent in _sentences(text):
+            if re.search(r"(?i)\barbitra", sent) and not re.search(r"(?i)\bcourts?\b", sent):
+                continue
+            m = _JUR_RX.search(sent)
+            if m:
+                place = (m.group(1) or m.group(4) or "").strip()
+                excl = bool(m.group(2) or m.group(3))
+                if place and place.split()[0] not in _NOT_PLACE:
+                    return cur, place, excl
     return None

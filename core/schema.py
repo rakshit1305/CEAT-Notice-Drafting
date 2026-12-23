@@ -114,12 +114,18 @@ LABELS = {
     "stock_held": "Company's goods held by them (quantity and value)",
     "stock_clause": "Clause keeping the goods the Company's",
     "dispute_clause": "Arbitration clause in the agreement", "arbitration_seat": "Seat of arbitration",
+    "jurisdiction_clause": "Agreement clause on jurisdiction",
+    "open_orders": "Open orders not yet delivered (quantity)",
 }
 
 # What each field MEANS. The model used to receive bare keys such as
 # "client_name" and had to guess — it once put CEAT itself into the consumer's
 # slot. These definitions go into the analysis prompt verbatim.
 FIELD_HELP = {
+    "jurisdiction_clause": "the number of the agreement's clause naming the courts with jurisdiction, e.g. "
+                           "'21.1' — only when the agreement has one",
+    "open_orders": "price: the quantity on orders accepted and not yet delivered, with unit and date, e.g. "
+                   "'3,180 tyres as on 15.12.2026'",
     "noticee_name": "the party the notice is addressed to (never CEAT). For a sole proprietorship, "
                     "the proprietor's own name — the individual, not only the firm name",
     "firm_name": "the proprietorship firm's trading name, e.g. 'M/s Sharma Tyres'",
@@ -630,7 +636,7 @@ QUESTIONS: dict[str, list[Q]] = {
              "Variation: 17.84%, above the 10% threshold in Clause 4.1\n"
              "Revision: 17.84% × 0.35 weightage = 6.2%"),
         Q("eff", "Effective from what date?", ["effective_date"], kind="date"),
-        Q("pre", "What happens to orders already placed before that date?", ["pre_orders"],
+        Q("pre", "What happens to orders already placed before that date?", ["pre_orders", "open_orders"],
           ph="e.g. honoured at existing prices provided despatch is taken within 30 days"),
     ] + _SEND,
 
