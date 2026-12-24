@@ -3108,3 +3108,72 @@ def test_recheck_memo_dates_follow_the_cheques():
 def test_recheck_several_cease_and_desist_noticees_get_the_samples_salutation():
     assert D.salutation(dict(noticee_type="Company + directors", noticee_name="M/s X Ltd"), "cnd") == "Dear Sir/Madam,"
     assert D.salutation(dict(noticee_type="Company + directors", noticee_name="M/s X Ltd"), "generic") == "Sir/Madam,"
+
+
+# ---------------------------------------------------------------- hosted check, 24.12.2026
+# What the testers' own 22.12 matters still got wrong, drafted on the live model.
+_TSA_THIRD = (
+    "The Transporter was required to hold the Company's goods in safe custody at all times while in its possession, "
+    "including at any transit godown; to take out and maintain at all times during the term, at its own cost, a "
+    "goods-in-transit and storage insurance policy for a sum insured of not less than INR 5,00,00,000 covering the "
+    "Company's goods in its custody, whether in transit or at any transit godown, and to furnish a copy of the policy "
+    "and every renewal to the Company within 7 (seven) days of issue; and not to sub-contract the whole or any part "
+    "of the services without the prior written consent of the Company.")
+
+
+def test_hosted_duties_said_of_the_transporter_get_their_own_clauses():
+    t = _r5_text("breach", obligation=_TSA_THIRD)
+    assert "Under Clause 3.1 of the Agreement, you were required to hold" in t
+    assert "Under Clause 9.1, you were required to take out" in t and "at your own cost" in t
+    assert "Under Clause 11.1, you were required not to sub-contract" in t
+    assert "In terms of Clause 12.1 of the Agreement, you were required" not in t
+
+
+@pytest.mark.parametrize("said,place", [
+    ("the courts at Mumbai shall have exclusive jurisdiction", "Mumbai"),
+    ("Courts at Mumbai (exclusive)", "Mumbai"), ("Mumbai courts", "Mumbai"), ("Mumbai", "Mumbai"),
+    ("courts in Mumbai shall have jurisdiction (Clause 16.1)", "Mumbai"),
+    ("exclusive jurisdiction of the courts at New Delhi", "New Delhi"),
+    ("Courts at Ernakulam, Kerala", "Ernakulam, Kerala"), ("", ""),
+    ("the courts at Chennai alone shall have jurisdiction, Clause 20.1", "Chennai"),
+])
+def test_hosted_jurisdiction_answer_gives_the_bare_place(said, place):
+    assert D.court_place(said) == place
+
+
+def test_hosted_jurisdiction_sentence_reads_right_in_every_type_that_prints_it():
+    said = "the courts at Mumbai shall have exclusive jurisdiction"
+    t = _r5_text("breach", jurisdiction=said, jurisdiction_clause="16.1")
+    assert "the exclusive jurisdiction of the courts at Mumbai, in terms of Clause 16.1 of the Agreement." in t
+    for kind in ("termination", "generic", "cnd"):
+        t = _r5_text(kind, jurisdiction=said)
+        assert "courts at Mumbai" in t and "Mumbai shall have" not in t and "courts at the courts" not in t, kind
+
+
+@pytest.mark.parametrize("oo", [
+    "3,180 tyres as on 15.12.2026 accepted and not yet delivered", "3,180 tyres as on 15.12.2026",
+    "3,180 tyres accepted and not yet delivered as on 15.12.2026", "3,180 tyres"])
+def test_hosted_open_orders_are_dated_once(oo):
+    t = _r5_text("price", open_orders=oo)
+    assert t.count("not yet delivered") == 1 and "3,180 tyres accepted and not yet delivered" in t
+
+
+def test_hosted_quotation_ending_a_sentence_takes_no_second_stop():
+    assert C.end_stop("the website states \"3 year warranty on all tyres.\"") .endswith("tyres.\"")
+    assert "tyres.\u201d Next" in C.finish("It states \"warranty on all tyres.\". Next.")
+    assert C.finish("the card is headed \"CEAT WARRANTY CARD\".").endswith("CARD\u201d.")
+
+
+def test_hosted_presentation_dates_in_the_table_are_not_called_missing():
+    from core.validate import missing_optional_keys
+    case = dict(cheques=[dict(no="1", pres="2026-11-16", memo="2026-11-20"), dict(no="2", pres="2026-11-26", memo="")])
+    keys = missing_optional_keys("s138", case)
+    assert "presented_date" not in keys and "memo_date" in keys
+
+
+def test_hosted_one_spelling_of_the_party_and_of_clause():
+    t = _r5_text("generic", firm_name="M/s Nilgiri Tyre Centre",
+                 gen_facts="The Company and M/s NILGIRI TYRE CENTRE executed the Agreement. Under clause 1.1, the "
+                           "Company lent the equipment. Sub-clause 2 is not used.")
+    assert "NILGIRI TYRE CENTRE" not in t and "M/s Nilgiri Tyre Centre executed" in t
+    assert "Under Clause 1.1" in t and "Sub-clause 2" in t

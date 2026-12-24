@@ -1236,7 +1236,9 @@ def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found
         jc = K.jurisdiction_clause(docs)
         if jc:
             put("jurisdiction", jc[1], f"Clause {jc[0]} of the attached agreement: the courts at {jc[1]}")
-            if str(v.get("jurisdiction") or case.get("jurisdiction") or "").strip().lower() == jc[1].lower():
+            # the answer may be the clause's whole sentence, not the bare place
+            if re.search(r"(?i)\b" + re.escape(jc[1]) + r"\b",
+                         str(v.get("jurisdiction") or case.get("jurisdiction") or "")):
                 put("jurisdiction_clause", (jc[0] or "") + (" (exclusive)" if jc[2] else ""),
                     f"the attached agreement's jurisdiction clause names the courts at {jc[1]}")
     if kind == "price":

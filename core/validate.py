@@ -157,7 +157,15 @@ def missing_optional_keys(kind: str, case: dict) -> list[str]:
         "price": ["reason", "clause_no", "pre_orders", "agreement_date",
                   "mode", "signatory_name", "notice_date"],
     }.get(kind, [])
-    return [k for k in wanted if k not in crit and not is_filled(case, k)]
+    out = [k for k in wanted if k not in crit and not is_filled(case, k)]
+    if kind == "s138":
+        # Given cheque by cheque in the table is given (hosted check, 24.12.2026:
+        # "Not given … Date presented" above a table with every date in it).
+        chq = rows(case, "cheques")
+        for k, col in (("presented_date", "pres"), ("memo_date", "memo")):
+            if k in out and chq and all(str(c.get(col) or "").strip() for c in chq):
+                out.remove(k)
+    return out
 
 
 # Words copied in from CEAT's own notes that the other side should never read:

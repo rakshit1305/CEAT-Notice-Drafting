@@ -991,6 +991,24 @@ def _prior_para(kind: str, case: dict, note) -> str:
                    PRIOR_INSTRUMENT_OR_BREACH=C.lower_first(pref), PRIOR_NOTICE_DATE=pd_))
 
 
+_COURTS_AT = re.compile(r"(?i)\bcourts?\s+(?:of\s+competent\s+jurisdiction\s+)?(?:at|in|of)\s+(?:the\s+)?(?:city\s+of\s+)?")
+
+
+def court_place(v) -> str:
+    """The bare place out of the jurisdiction answer. The reading step gives
+    the clause's whole sentence as often as the place, and "the courts at
+    Mumbai shall have exclusive jurisdiction" printed as "the jurisdiction of
+    the courts at Mumbai shall have" (hosted check, 24.12.2026)."""
+    t = re.sub(r"\s+", " ", str(v or "")).strip()
+    t = re.sub(r"(?i)[,;(]?\s*(?:under\s+|as\s+per\s+|per\s+|in\s+terms\s+of\s+)?clause\s+\d[\d.]*(?:\([a-z0-9]+\))*\)?", "", t)
+    m = _COURTS_AT.search(t)
+    if m:
+        t = t[m.end():]
+    t = re.split(r"(?i)\s+(?:(?:alone|only)\s+)?(?:shall|will|have|has|to\s+have|having)\b", t, maxsplit=1)[0]
+    t = re.sub(r"(?i)\(?\b(?:exclusive|sole)\b(?:\s+jurisdiction)?\)?|\s+courts?$|\s+jurisdiction$|\s+(?:alone|only)$", "", t)
+    return re.sub(r"\s{2,}", " ", t).strip(" ,;.")
+
+
 def _jurisdiction(place: str, opener: bool = True) -> str:
     t = CL("Jurisdiction",
            "Without prejudice to the Company's other rights, any legal proceedings arising out of or "
@@ -3964,12 +3982,17 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             # papers but not in the notice).
             oo_ = C.strip_end(str(case.get("open_orders") or "").strip())
             if oo_ and not re.search(re.escape(re.split(r"\s", oo_)[0]), pre):
-                q_ = re.sub(r"(?i)\s+(?:as\s+on|as\s+at|on)\s+\d{2}\.\d{2}\.\d{4}$", "", oo_)
+                # Whatever the sentence it goes into already says is left out:
+                # "3,180 tyres as on 15.12.2026 accepted and not yet delivered as
+                # on 15.12.2026" (hosted check, 24.12.2026)
+                q_ = re.sub(r"(?i)[\s,(]+(?:(?:accepted|placed)\s+(?:and|but)\s+(?:not\s+yet\s+|un)delivered|"
+                            r"not\s+yet\s+delivered|undelivered|pending|as\s+(?:on|at)|on\s+\d).*$", "", oo_)
                 if re.search(r"(?i)\bthe\s+open\s+orders\b", pre):
                     pre = re.sub(r"(?i)\bthe\s+open\s+orders\b", f"the open orders for {q_}", pre, count=1)
                 else:
-                    pre = (C.strip_end(pre) + f". The orders accepted and not yet delivered amount to {oo_}"
-                           if pre else pre)
+                    on_ = re.search(r"\d{2}\.\d{2}\.\d{4}", oo_)
+                    pre = (C.strip_end(pre) + f". The orders accepted and not yet delivered amount to {q_}"
+                           + (f" as on {on_.group(0)}" if on_ else "") if pre else pre)
             after_ = (f"All orders accepted on or after {D(case,'effective_date')} shall be at the "
                       "revised prices.")
             if pre and re.search(r"\b(?:shall|will|are\s+to|is\s+to)\b", pre, re.I):
@@ -4072,7 +4095,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         blocks.append(Block("p", text=_final(prior)))
     for t in tail:
         blocks.append(Block("p", text=_final(t)))
-    place = str(case.get("jurisdiction") or "").strip()
+    place_raw = str(case.get("jurisdiction") or "").strip()
+    place = court_place(place_raw)
     if kind == "recovery" and not place:
         # The recovery reference file: "default to CEAT's registered office unless
         # the user specifies otherwise".
@@ -4112,14 +4136,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         # decision, 23.12.2026), citing the agreement's clause when known.
         jc_ = str(case.get("jurisdiction_clause") or "")
         jm_ = (re.search(r"(?i)(?:clause\s+)?(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)", jc_)
-               or re.search(r"(?i)\bclause\s+(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)", place))
-        place_ = re.sub(r"(?i)[,;(]?\s*(?:under\s+|as\s+per\s+|per\s+)?clause\s+[\d.()a-z]+\)?", "", place).strip(" ,;")
-        # "Ernakulam (exclusive)", "exclusive jurisdiction of the courts at
-        # Ernakulam": the word is said once, before "jurisdiction" (recheck)
-        place_ = re.sub(r"(?i)\(?\b(?:exclusive|sole)\b(?:\s+jurisdiction)?\)?", "", place_)
-        place_ = re.sub(r"(?i)^\s*(?:of\s+)?(?:the\s+)?(?:competent\s+)?courts?\s+(?:at|in|of)\s+", "", place_)
-        place_ = re.sub(r"\s{2,}", " ", place_).strip(" ,;")
-        excl_ = bool(re.search(r"(?i)\b(?:exclusive|sole)\b", jc_ + " " + place))
+               or re.search(r"(?i)\bclause\s+(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)", place_raw))
+        # "exclusive" is said once, before "jurisdiction" (recheck)
+        place_ = place
+        excl_ = bool(re.search(r"(?i)\b(?:exclusive|sole)\b", jc_ + " " + place_raw))
         blocks.append(Block("p", text=_final(
             "Any legal proceedings arising out of or in connection with this notice shall be subject to the "
             + ("exclusive " if excl_ else "") + f"jurisdiction of the courts at {place_}"
@@ -4168,8 +4188,44 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         note(f"Template drift: the skill no longer contains the {d}, so the app's built-in copy was used. "
              "Sync the skill and the app before issuing.")
     _slips_pass(blocks)
+    _name_case(blocks, case)
     _finish_pass(blocks, kind)
     return C.smart_quotes(C.slips(subject)), blocks
+
+
+def _name_case(blocks: list, case: dict) -> None:
+    """"M/s NILGIRI TYRE CENTRE" in the facts under "M/s Nilgiri Tyre Centre"
+    in the address: one party, written two ways. A name the case holds in
+    ordinary capitals is written that way throughout; one given only in
+    capitals is left as given (hosted check, 24.12.2026)."""
+    names = []
+    for k in ("noticee_name", "firm_name", "client_name"):
+        n = re.sub(r"(?i)^\s*m/s\.?\s+", "", str(case.get(k) or "")).strip()
+        if len(n) > 5 and " " in n and "\n" not in n and n != n.upper():
+            names.append((n.upper(), n))
+
+    def run(t):
+        for up, n in names:
+            t = re.sub(r"(?<!\w)" + re.escape(up) + r"(?!\w)", lambda _m: n, t)
+        return t
+
+    if not names:
+        return
+    for b in blocks:
+        if b.kind in ("sig", "addr", "stamp"):
+            continue
+        if b.text:
+            new = run(b.text)
+            b.text = type(b.text)(new) if new != b.text else b.text
+        for i, it in enumerate(b.items):
+            if isinstance(it, str):
+                new = run(it)
+                b.items[i] = type(it)(new) if new != it else it
+            elif isinstance(it, tuple):
+                extra = dict(it[1] or {})
+                if extra.get("sub"):
+                    extra["sub"] = [run(x) if isinstance(x, str) else x for x in extra["sub"]]
+                b.items[i] = (run(it[0]), extra)
 
 
 def _slips_pass(blocks: list) -> None:

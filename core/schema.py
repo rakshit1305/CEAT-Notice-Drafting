@@ -122,6 +122,7 @@ LABELS = {
 # "client_name" and had to guess — it once put CEAT itself into the consumer's
 # slot. These definitions go into the analysis prompt verbatim.
 FIELD_HELP = {
+    "jurisdiction": "the bare place whose courts have jurisdiction, e.g. 'Mumbai' — never the clause's sentence",
     "jurisdiction_clause": "the number of the agreement's clause naming the courts with jurisdiction, e.g. "
                            "'21.1' — only when the agreement has one",
     "open_orders": "price: the quantity on orders accepted and not yet delivered, with unit and date, e.g. "

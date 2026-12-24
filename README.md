@@ -332,3 +332,6 @@ back it up and restrict access to it the way you would the files.
 Run it on your own machine or an internal server; don't put live matters on
 Streamlit Community Cloud. Serve it over HTTPS if it is reachable beyond your
 own machine — sign-in sends the password to the server.
+
+## Deployment
+To deploy, run the same three steps as before: git pull, .venv/bin/pip install -r requirements.txt, then sudo systemctl restart ceat-notices

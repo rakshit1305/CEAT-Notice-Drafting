@@ -378,7 +378,9 @@ def cap_first(t: str) -> str:
 
 def end_stop(t: str) -> str:
     t = t.rstrip()
-    return t if t.endswith((".", "!", "?", ":")) else t + "."
+    # "…including re-treads.”" already ends its sentence inside the quotation
+    # mark; a second stop printed as ".”." (hosted check, 24.12.2026)
+    return t if t.endswith((".", "!", "?", ":")) or re.search(r"[.!?][\"\u201d]$", t) else t + "."
 
 
 def strip_clause_suffix(t: str) -> str:
@@ -850,6 +852,11 @@ def _duties(t: str) -> list:
     """[(not?, duty)] from the obligation: the agreement's "The Transporter
     shall …" sentences, or "you were required to …; to …; and not to …"."""
     t = strip_end(str(t or ""))
+    # "The Transporter was required to hold …; to take out …; and not to …":
+    # said of the other side by name, it did not match "you were required" and
+    # all three duties went back under the cure clause (hosted check, 24.12.2026).
+    if re.match(r"(?i)^(?:the|m/s)\b[^.;]{0,80}?\b(?:was|were|is|are)\s+(?:required|obliged|bound)\s+(?:not\s+)?to\b", t):
+        t = house_you(t)[0]
     sents = sentences(contract_text(t))
     shall = [_SHALL_ANY.match(strip_end(x)) for x in sents]
     if shall and all(shall):
@@ -2592,6 +2599,8 @@ def _finish_words(t: str) -> str:
     # "in place and appears working" (a site note) -> "appearing to be in working order"
     t = re.sub(r"\b([Aa])ppears\s+(?:to\s+be\s+)?working\b(?!\s+order)",
                lambda m: m.group(1) + "ppearing to be in working order", t)
+    # "Under clause 1.1" beside "Clause 1.2 of the Agreement"
+    t = re.sub(r"(?<![\w-])clause(s?)(?=\s+\d)", r"Clause\1", t)
     # "approx." in running text
     t = re.sub(r"\b[Aa]pprox\.(?=\s)", lambda m: "approximately" if m.group(0)[0] == "a" else "Approximately", t)
     # "28 nos" and "46 nos." -> one form
@@ -2742,4 +2751,4 @@ def finish(t: str, kind: str = "") -> str:
     t = _outside_quotes(t, trade_mark)
     t = _outside_quotes(t, pin_dash)
     t = smart_quotes(t)
-    return t
+    return re.sub(r"([.!?]\u201d)\.(?=\s|$)", r"\1", t)
