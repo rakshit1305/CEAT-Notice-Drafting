@@ -15,7 +15,7 @@ from . import draft as DRAFT
 from . import schema as SCHEMA
 from . import skill_loader as SK
 from .config import MAX_DOC_CHARS, MAX_SHEET_ROWS
-from .schema import CRITICAL, POSTAL_MODES, TABLE_COLS, effective, is_filled, label, part_paid, rows
+from .schema import CRITICAL, POSTAL_MODES, TABLE_COLS, effective, is_filled, label, part_paid, placeholders, rows
 from .words import (find_dates as parse_dates_raw, fmt_amount, fmt_date, parse_date, to_float,
                     to_words, words_key)
 
@@ -224,10 +224,14 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         # build() leaves out a cheque whose window has closed when others are in
         # time; check the notice it actually drafts, not the one it refused.
         case, late_lines = SCHEMA.drop_late_cheques(case)
+    held_ = placeholders(case)
     case = effective(kind, case)          # a fact on every cheque row counts as known
     ref = SK.notice_ref(kind)
     add_flag = lambda sev, t: r.flags.append((sev, t))
     chk = lambda s, t: r.checks.append(Check(s, t))
+    if held_:
+        add_flag("warn", "Read as not answered, because the answer is only a placeholder or nought: "
+                         + "; ".join(label(k) for k in held_) + ". Give the detail, or leave it blank.")
     docs = docs or []
 
     # ---- 1. critical gaps stop the draft ---------------------------------

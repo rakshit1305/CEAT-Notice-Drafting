@@ -746,6 +746,34 @@ def rows(case: dict, key: str) -> list[dict]:
     return [r for r in v if isinstance(r, dict)] if isinstance(v, list) else []
 
 
+# "N/A", "TBC", "not known", a dash: an answer that says there is no answer yet.
+# "Nil", "None" and "No" can be real answers and are left to the paragraph that
+# reads them (draft.answered).
+_PLACEHOLDER = re.compile(r"(?i)^\W*(?:n\s*[/.]\s*a\.?|tb[cdan]|not\s+(?:known|available|applicable|provided|given)|unknown|"
+                          r"to\s+be\s+(?:confirmed|decided|advised|provided|checked)|x{3,})?\W*$")
+
+
+def placeholders(case: dict) -> list[str]:
+    """The fields answered with a placeholder, or an amount of nought."""
+    out = []
+    for k, v in (case or {}).items():
+        if str(k).startswith("_") or not isinstance(v, str) or not v.strip():
+            continue
+        if _PLACEHOLDER.match(v):
+            out.append(k)
+        elif k == "amount" and to_float(v) is not None and to_float(v) <= 0:
+            out.append(k)
+    return out
+
+
+def without_placeholders(case: dict) -> dict:
+    """The case with those answers blank. Printed as given they read "the
+    courts at N/A" and "due to expire on N/A", with nothing to stop the notice,
+    and an amount of 0 stopped the draft with an error (edge cases, 24.12.2026)."""
+    ph = placeholders(case)
+    return dict(case, **{k: "" for k in ph}) if ph else case
+
+
 def effective(kind: str, case: dict) -> dict:
     """A read-only view of the case in which a dishonour fact recorded against
     every cheque counts as known, even if the single free-text answer is empty.
@@ -753,6 +781,7 @@ def effective(kind: str, case: dict) -> dict:
     Without this, three cheques each carrying their own return date would still
     read as “bank memo date missing” and block the draft.
     """
+    case = without_placeholders(case)
     if kind == "termination":
         # For convenience with a notice period, the notice says termination takes
         # effect when that period expires from receipt — no date to invent.

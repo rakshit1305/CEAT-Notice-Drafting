@@ -3177,3 +3177,65 @@ def test_hosted_one_spelling_of_the_party_and_of_clause():
                            "Company lent the equipment. Sub-clause 2 is not used.")
     assert "NILGIRI TYRE CENTRE" not in t and "M/s Nilgiri Tyre Centre executed" in t
     assert "Under Clause 1.1" in t and "Sub-clause 2" in t
+
+
+# ---------------------------------------------------------------- edge cases, 24.12.2026
+@pytest.mark.parametrize("kind,key", [
+    ("termination", "jurisdiction"), ("breach", "jurisdiction"), ("generic", "jurisdiction"),
+    ("breach", "agreement_date"), ("price", "clause_no"), ("s138", "notice_date"), ("cnd", "mode")])
+@pytest.mark.parametrize("said", ["N/A", "TBC", "not known", "-", "to be confirmed"])
+def test_edge_a_placeholder_is_not_printed_as_the_answer(kind, key, said):
+    case = dict(copy.deepcopy(R5.CASES[kind][1]), **{key: said})
+    blank_ = dict(case, **{key: ""})
+    assert D.to_text(kind, case) == D.to_text(kind, blank_)
+    assert "Read as not answered" in flags(kind, case)
+
+
+def test_edge_a_critical_placeholder_blocks_the_notice():
+    r = validate("recovery", dict(RECOVERY_FIXED, noticee_name="N/A"))
+    assert r.blockers
+    from core.schema import placeholders
+    assert placeholders(dict(a="Nil", b="No", c="None", d="Navi Mumbai", e="श्री राम", _x="N/A")) == []
+
+
+@pytest.mark.parametrize("kind,case", [("recovery", RECOVERY_FIXED), ("s138", R5.CASES["s138"][1])])
+@pytest.mark.parametrize("amt", ["0", "-500", "0.00"])
+def test_edge_an_amount_of_nought_blocks_and_does_not_crash(kind, case, amt):
+    c = dict(copy.deepcopy(case), amount=amt)
+    assert "INR 0/-" not in D.to_text(kind, c) and "INR -500" not in D.to_text(kind, c)
+    assert validate(kind, c).blockers
+
+
+def test_edge_no_interest_accrued_prints_no_empty_figure():
+    notes = []
+    c = dict(copy.deepcopy(RECOVERY_FIXED), notice_date="2024-02-29")
+    D.build("recovery", c, notes)
+    t = D.to_text("recovery", c)
+    assert "INR 0/-" not in t and "()" not in t and any("No interest has accrued" in n for n in notes)
+
+
+def test_edge_court_answers_without_a_place_and_odd_characters():
+    assert D.court_place("courts") == "" and D.court_place("subject to Kolkata jurisdiction only") == "Kolkata"
+    assert D.court_place("Navi Mumbai") == "Navi Mumbai"
+    t = _r5_text("price", open_orders="\\g<0> 3,180 tyres \\1")
+    assert "open orders for the open orders" not in t
+    assert C.finish("which is due to expire on on receipt of this notice.") == "which is due to expire on receipt of this notice."
+
+
+@pytest.mark.parametrize("kind,case,company,role", [
+    ("recovery", RECOVERY_FIXED, "Company + directors", "director"),
+    ("s138", R5.CASES["s138"][1], "Company + directors", "designated partner"),
+    ("recovery", RECOVERY_FIXED, "Partnership firm + partners", "partner")])
+def test_edge_one_director_is_its_director(kind, case, company, role):
+    c = dict(copy.deepcopy(case), noticee_type=company)
+    c["directors"] = c["directors"][:1]
+    t = D.to_text(kind, c)
+    assert f"is its {role} responsible for its management" in t
+    assert "are its" not in t and "are liable under Section 141" not in t
+
+
+def test_edge_a_company_with_no_director_named_is_not_a_proprietor():
+    c = dict(copy.deepcopy(RECOVERY_FIXED), noticee_type="Company + directors", directors=[])
+    t = D.to_text("recovery", c)
+    assert "sole proprietor" not in t and "[●" not in t and "jointly and severally" not in t
+    assert "are a company registered in India engaged in the business" in t and "Noticee No." not in t

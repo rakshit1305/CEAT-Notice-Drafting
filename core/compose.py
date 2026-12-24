@@ -2599,6 +2599,8 @@ def _finish_words(t: str) -> str:
     # "in place and appears working" (a site note) -> "appearing to be in working order"
     t = re.sub(r"\b([Aa])ppears\s+(?:to\s+be\s+)?working\b(?!\s+order)",
                lambda m: m.group(1) + "ppearing to be in working order", t)
+    # "on" before a date answered in words: "expire on on receipt of this notice"
+    t = re.sub(r"\b([Oo]n) on (?=receipt|expiry|the\b)", r"\1 ", t)
     # "Under clause 1.1" beside "Clause 1.2 of the Agreement"
     t = re.sub(r"(?<![\w-])clause(s?)(?=\s+\d)", r"Clause\1", t)
     # "approx." in running text

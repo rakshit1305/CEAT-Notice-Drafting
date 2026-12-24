@@ -17,7 +17,7 @@ from . import template as T
 from .config import blank
 from . import schema as SCHEMA
 from . import normalise as NORM
-from .schema import label, part_paid, rows
+from .schema import label, part_paid, rows, without_placeholders
 from .words import find_dates, fmt_amount, fmt_date, fmt_window, house_words, inr, parse_date, to_float, to_words, window
 
 MODES_DEFAULT = "BY SPEED POST"
@@ -386,6 +386,17 @@ def _dir_phrase(dirs: list[str]) -> str:
     nos = _join([str(i) for i in range(2, 2 + len(dirs))])
     word = "Noticee Nos." if len(dirs) > 1 else "Noticee No."
     return f"{word} {nos}, {_join(dirs)}"
+
+
+def _one_dir(t: str, dirs: list) -> str:
+    """A single director or partner "is its director", never "are its
+    directors" (edge cases, 24.12.2026: the cheque and recovery notices)."""
+    if len(dirs) != 1:
+        return t
+    t = re.sub(r"\bare its (designated partner|partner|director)s responsible", r"is its \1 responsible", t)
+    t = t.replace("operations, and are liable under Section 141", "operations, and is liable under Section 141")
+    return t.replace("operations, and are jointly and severally liable for the obligations",
+                     "operations, and is liable for the obligations")
 
 
 def _discharge(inv, chq) -> str:
@@ -1005,7 +1016,8 @@ def court_place(v) -> str:
     if m:
         t = t[m.end():]
     t = re.split(r"(?i)\s+(?:(?:alone|only)\s+)?(?:shall|will|have|has|to\s+have|having)\b", t, maxsplit=1)[0]
-    t = re.sub(r"(?i)\(?\b(?:exclusive|sole)\b(?:\s+jurisdiction)?\)?|\s+courts?$|\s+jurisdiction$|\s+(?:alone|only)$", "", t)
+    t = re.sub(r"(?i)^\s*subject\s+to\s+(?:the\s+)?|\s+(?:alone|only)\s*$", "", t)
+    t = re.sub(r"(?i)\(?\b(?:exclusive|sole)\b(?:\s+jurisdiction)?\)?|(?:^|\s+)(?:the\s+)?courts?$|\s+jurisdiction$", "", t)
     return re.sub(r"\s{2,}", " ", t).strip(" ,;.")
 
 
@@ -2133,6 +2145,7 @@ def criminal_para(case: dict, goods: str, lead: str = "") -> str:
 
 
 def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[Block]]:
+    case = without_placeholders(case)
     ro = reg_office(case)
     T.reset(kind)
     head: list[Block] = []
@@ -2228,22 +2241,22 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             # An LLP is a body corporate; Section 141 reaches the designated
             # partners in charge, and a partner is not liable for its debts as a
             # partner of a firm would be.
-            li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}{_llpin(case)}, are a limited liability "
+            li.append(_one_dir(f"That you Noticee No. 1, {V(case,'noticee_name')}{_llpin(case)}, are a limited liability "
                       f"partnership incorporated under the Limited Liability Partnership Act, 2008, engaged in "
                       f"{business}; and {_dir_phrase(dirs)}, are its designated partners responsible for its "
                       "management and day-to-day operations, and are liable under Section 141 of the "
-                      "Negotiable Instruments Act, 1881.")
+                      "Negotiable Instruments Act, 1881.", dirs))
         elif str(case.get("noticee_type") or "").startswith("Partnership"):
-            li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}, are a partnership firm "
+            li.append(_one_dir(f"That you Noticee No. 1, {V(case,'noticee_name')}, are a partnership firm "
                       f"registered under the Indian Partnership Act, 1932, engaged in {business}; and "
                       f"{_dir_phrase(dirs)}, are its partners responsible for its management and "
                       "day-to-day operations, and are jointly and severally liable for the obligations "
-                      "of the said firm.")
+                      "of the said firm.", dirs))
         elif str(case.get("noticee_type") or "").startswith("Company"):
-            li.append(f"That you Noticee No. 1, {V(case,'noticee_name')}{_cin(case)}, are a company registered in India "
+            li.append(_one_dir(f"That you Noticee No. 1, {V(case,'noticee_name')}{_cin(case)}, are a company registered in India "
                       f"engaged in {business}; and {_dir_phrase(dirs)}, are its directors responsible for "
                       "its management and day-to-day operations, and are liable under Section 141 of the "
-                      "Negotiable Instruments Act, 1881.")
+                      "Negotiable Instruments Act, 1881.", dirs))
         else:
             li.append(CL("Noticee — individual",
                          "That you are the sole proprietor and the person in control and management of the "
@@ -2438,7 +2451,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         rel = case.get("relationship")
         fit = C.fitted(case, "relationship", rel)
         dirs = [d.get("name", "") for d in rows(case, "directors") if d.get("name")]
-        if multi_ and dirs:
+        if multi_:
+            # A company or firm with no director or partner named is still a
+            # company: it was described as "the sole proprietor … of the
+            # proprietorship concern [● firm name]" (edge cases, 24.12.2026).
             kindword = "partners" if str(case.get("noticee_type") or "").startswith("Partnership") else "directors"
             firmword = ("a partnership firm registered under the Indian Partnership Act, 1932"
                         if kindword == "partners" else "a company registered in India")
@@ -2450,10 +2466,12 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             # the approved recovery notice's own wording and stays.
             if firmword[-1].isdigit():
                 firmword += ","
-            who = (f"That you Noticee No. 1, {V(case,'noticee_name')}{_llpin(case) or _cin(case)}, are {firmword} engaged in the "
-                   f"business of purchase and sale of the Said Materials; and {_dir_phrase(dirs)}, "
-                   f"are its {kindword} responsible for its management and day-to-day operations.")
-            relsent = (C.end_stop(fit["text"]) if fit else C.fit_dealing(rel, case, "Noticee No. 1", prefix="")[0])
+            who = _one_dir(f"{_that_you(case)}{V(case,'noticee_name')}{_llpin(case) or _cin(case)}, are {firmword} engaged "
+                           "in the business of purchase and sale of the Said Materials"
+                           + (f"; and {_dir_phrase(dirs)}, are its {kindword} responsible for its management and "
+                              "day-to-day operations." if dirs else "."), dirs)
+            relsent = (C.end_stop(fit["text"]) if fit else
+                       C.fit_dealing(rel, case, "Noticee No. 1" if dirs else "you", prefix="")[0])
             li.append(who + (f" {relsent}" if relsent else ""))
         else:
             who = CL("Noticee — individual",
@@ -2521,7 +2539,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         p11 = TP("recovery", "In the aforesaid circumstances",
                  "In the aforesaid circumstances, the Company hereby calls upon you to pay the aforesaid sum of "
                  "INR {{AMOUNT_FIGURES}} ({{AMOUNT_WORDS}}) along with interest @ {{INTEREST_RATE}}% p.a.", vals)
-        if multi_:
+        if multi_ and not sole(case):
             p11 = p11.replace("calls upon you to pay", "calls upon you, jointly and severally, to pay", 1)
         frm = C.strip_end(C.clean(case.get("interest_from")))
         if frm:
@@ -2557,7 +2575,11 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             how = f"from {fmt_date(frm_date)}"
         if start_of and nd_i:
             irows, itot = interest_working(soa, rate, nd_i, start_of)
-            if irows:
+            if irows and not itot:
+                # "INR 0/- ()" (edge cases, 24.12.2026)
+                note(f"No interest has accrued by the date of this notice ({fmt_date(nd_i)}), so no working is "
+                     "printed. Check the notice date against the due dates of the invoices.")
+            elif irows:
                 # "@ 12% p.a." as the approved recovery notice writes it, and an SR
                 # No. column so "Total" sits under the reference in both tables.
                 li.append((f"The interest @ {rate}% p.a. {how}, worked out to the date of this notice, "
@@ -3988,7 +4010,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 q_ = re.sub(r"(?i)[\s,(]+(?:(?:accepted|placed)\s+(?:and|but)\s+(?:not\s+yet\s+|un)delivered|"
                             r"not\s+yet\s+delivered|undelivered|pending|as\s+(?:on|at)|on\s+\d).*$", "", oo_)
                 if re.search(r"(?i)\bthe\s+open\s+orders\b", pre):
-                    pre = re.sub(r"(?i)\bthe\s+open\s+orders\b", f"the open orders for {q_}", pre, count=1)
+                    pre = re.sub(r"(?i)\bthe\s+open\s+orders\b", lambda _m: f"the open orders for {q_}", pre, count=1)
                 else:
                     on_ = re.search(r"\d{2}\.\d{2}\.\d{4}", oo_)
                     pre = (C.strip_end(pre) + f". The orders accepted and not yet delivered amount to {q_}"
