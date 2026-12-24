@@ -422,3 +422,31 @@ def test_force_majeure_direction_is_a_pick_list():
     at.radio(key="w_fm_dir").set_value("Responding").run()
     assert at.session_state["case"]["fm"]["direction"] == "Responding"
     assert not errors(at)
+
+
+# ------------------------------------------------- the container-width keyword
+def _fake(**defaults):
+    """A stand-in Streamlit whose `button` takes just these keywords."""
+    import inspect
+    def button(*a, **k):
+        pass
+    button.__signature__ = inspect.Signature(
+        [inspect.Parameter(k, inspect.Parameter.KEYWORD_ONLY, default=v) for k, v in defaults.items()])
+    return type("M", (), {"button": staticmethod(button)})
+
+
+@pytest.mark.parametrize("params,want", [
+    (dict(use_container_width=None, width="content"), dict(width="stretch")),     # both: the one that is staying
+    (dict(use_container_width=None, width=None), dict(use_container_width=True)),  # 1.48 table editor: pixels only
+    (dict(use_container_width=False), dict(use_container_width=True)),             # before 1.48
+    (dict(width="content"), dict(width="stretch")),                                # the old one removed
+    (dict(), dict()),
+])
+def test_fit_takes_the_keyword_this_streamlit_keeps(params, want):
+    from core.uikit import fit
+    assert fit("button", _fake(**params)) == want
+
+
+def test_no_screen_passes_the_removed_width_keyword_itself():
+    src = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
+    assert "use_container_width" not in src

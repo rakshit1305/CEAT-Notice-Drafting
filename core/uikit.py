@@ -23,9 +23,15 @@ def _probe(mod, name: str) -> tuple:
         params = signature(fn).parameters
     except (TypeError, ValueError):
         return (("use_container_width", True),)
+    # width="stretch" wherever it is understood. Both keywords are accepted for
+    # many releases, and the old one, taken first, logged a warning on every
+    # draw. A width whose default is not text (the 1.48 table editor: None)
+    # takes pixels only.
+    if "width" in params and isinstance(params["width"].default, str):
+        return (("width", "stretch"),)
     if "use_container_width" in params:
         return (("use_container_width", True),)
-    if "width" in params:                    # 1.49+ replacement
+    if "width" in params:
         return (("width", "stretch"),)
     return ()
 

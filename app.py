@@ -865,9 +865,9 @@ with st.sidebar:
 
             # Stacked, not side by side: the sidebar is too narrow for two
             # buttons and the second one gets clipped to a sliver.
-            saved = st.form_submit_button("Save office", use_container_width=True,
+            saved = st.form_submit_button("Save office", **fit("form_submit_button"),
                                           type="primary")
-            deleted = st.form_submit_button("Delete this office", use_container_width=True,
+            deleted = st.form_submit_button("Delete this office", **fit("form_submit_button"),
                                             disabled=_new or len(_ids) <= 1)
 
         if saved:
@@ -927,12 +927,12 @@ with st.sidebar:
         if "fell back" in S["text_why"] or "fell back" in S["vision_why"]:
             st.caption("⚠️ A model named in `.env` is not available on this account; "
                        "the best available one is being used instead.")
-    if st.button("Re-check models", use_container_width=True, key="recheck"):
+    if st.button("Re-check models", **fit("button"), key="recheck"):
         MODELS.available(force=True)
         st.rerun()
 
     st.divider()
-    if st.button("Clear this case", use_container_width=True, key="clear"):
+    if st.button("Clear this case", **fit("button"), key="clear"):
         if USER:
             STORE.close_matter(st.session_state.matter_id.get(KIND))
             st.session_state.matter_id[KIND] = None
@@ -1285,7 +1285,7 @@ def ask(row):
         # replay its old edits onto different data.
         wk = f"{wk}_v{st.session_state.tver.get(f'{KIND}:{q.table}', 0)}"
         edited = st.data_editor(df, key=wk, num_rows="dynamic",
-                                use_container_width=True, hide_index=True,
+                                **fit("data_editor"), hide_index=True,
                                 column_config={c[0]: st.column_config.TextColumn(c[1])
                                                for c in cols})
         new = [{c: ("" if r.get(c) is None else str(r.get(c))) for c in names}
@@ -1624,7 +1624,7 @@ with left:
     st.write("")
     go = st.button("Analyse everything and draft the notice"
                    if not st.session_state.drafted[KIND] else "Re-check and update the notice",
-                   type="primary", use_container_width=True, key=f"go_{KIND}")
+                   type="primary", **fit("button"), key=f"go_{KIND}")
     st.caption("Nothing is drafted until this is pressed. The console reads your answers and "
                "every attachment together, checks the matter, and drafts only if the notice "
                "can properly be made out.")
@@ -1824,7 +1824,7 @@ with right:
                             "the blockers and review notes were run against the generated "
                             "wording. Read your changes before issuing.", icon="✏️")
                     if st.button("Discard my edits and regenerate",
-                                 key=f"rst_{KIND}_{ver}", use_container_width=True):
+                                 key=f"rst_{KIND}_{ver}", **fit("button")):
                         CASE[ekey] = {}
                         st.session_state.editver[KIND] = ver + 1
                         st.rerun()
@@ -1854,15 +1854,15 @@ with right:
                     fname.replace(".docx", "_SPECIMEN.docx"),
                     "application/vnd.openxmlformats-officedocument."
                     "wordprocessingml.document",
-                    use_container_width=True, key=f"dlspec_{KIND}", **rec)
+                    **fit("download_button"), key=f"dlspec_{KIND}", **rec)
             else:
                 c1, c2 = st.columns(2)
                 c1.download_button("Download .docx", DRAFT.to_docx(KIND, CASE, edits), fname,
                                    "application/vnd.openxmlformats-officedocument."
                                    "wordprocessingml.document",
-                                   use_container_width=True, key=f"dl_{KIND}", **rec)
+                                   **fit("download_button"), key=f"dl_{KIND}", **rec)
                 c2.download_button("Download .txt", text, fname.replace(".docx", ".txt"),
-                                   "text/plain", use_container_width=True, key=f"dlt_{KIND}",
+                                   "text/plain", **fit("download_button"), key=f"dlt_{KIND}",
                                    **rec)
             with st.expander("Plain text — copy it straight out"):
                 st.code(text, language=None)
@@ -1969,7 +1969,7 @@ with right:
                     st.markdown(f"<div class='ev'>{_h.escape(' · '.join(meta))}</div>",
                                 unsafe_allow_html=True)
                     c1, c2 = st.columns(2)
-                    if c1.button("Restore this case", key=f"rest_{nid}", use_container_width=True):
+                    if c1.button("Restore this case", key=f"rest_{nid}", **fit("button")):
                         if restore_notice(nid):
                             st.toast("Restored — press the button to re-check it.")
                         st.rerun()
@@ -1978,7 +1978,7 @@ with right:
                         # Fetched on request: thirty .docx files on every keystroke
                         # is a megabyte-scale query nobody asked for.
                         if c2.button("Get the stored files", key=f"hget_{nid}",
-                                     use_container_width=True):
+                                     **fit("button")):
                             st.session_state.hist_files[nid] = STORE.notice_files(nid) or {}
                             st.rerun()
                     elif got:
@@ -1987,11 +1987,11 @@ with right:
                                 "Download .docx", got["docx"], got["file_name"],
                                 "application/vnd.openxmlformats-officedocument."
                                 "wordprocessingml.document",
-                                key=f"hdx_{nid}", use_container_width=True)
+                                key=f"hdx_{nid}", **fit("download_button"))
                         c2.download_button("Download .txt", got["text"],
                                            got["file_name"].replace(".docx", ".txt"),
                                            "text/plain", key=f"hdl_{nid}",
-                                           use_container_width=True)
+                                           **fit("download_button"))
         H = [] if USER else st.session_state.history
         if not H and not USER:
             st.caption("Every notice drafted in this session is kept here — restore one to pick "
@@ -2011,7 +2011,7 @@ with right:
                 if meta:
                     st.markdown(f"<div class='ev'>{' · '.join(meta)}</div>", unsafe_allow_html=True)
                 c1, c2 = st.columns(2)
-                if c1.button("Restore this case", key=f"rest_{i}", use_container_width=True):
+                if c1.button("Restore this case", key=f"rest_{i}", **fit("button")):
                     st.session_state.kind = e["kind"]
                     st.session_state["_kind_next"] = e["kind"]   # the type radio follows
                     st.session_state.case[e["kind"]] = copy.deepcopy(e["case"])
@@ -2024,7 +2024,7 @@ with right:
                 c2.download_button("Download .txt",
                                    DRAFT.to_text(e["kind"], e["case"]),
                                    DRAFT.filename(e["kind"], e["case"]).replace(".docx", ".txt"),
-                                   "text/plain", key=f"hdl_{i}", use_container_width=True)
+                                   "text/plain", key=f"hdl_{i}", **fit("download_button"))
         if H and st.button("Clear history", key="clr_hist"):
             st.session_state.history = []
             st.rerun()
