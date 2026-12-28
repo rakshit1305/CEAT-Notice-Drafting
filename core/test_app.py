@@ -481,3 +481,13 @@ def test_a_missed_fact_is_added_to_a_docs_answer_once_and_never_to_a_typed_one(m
     assert at.session_state["case"]["breach"]["breach_facts"] == before
     typed = run(_from_docs=[])
     assert typed.session_state["case"]["breach"]["breach_facts"] == before
+
+
+def test_a_held_notice_does_not_say_everything_is_answered():
+    from core import fixtures_round6 as R6
+    at = load(start(), "s138", R6.s138)
+    button(at, "go_s138").click().run()
+    assert not errors(at)
+    shown = page_text(at) + " ".join(c.value for c in at.caption)
+    assert "Memo received on" in shown and "Everything essential is now answered" not in shown
+    assert "Deal with each point marked" in shown

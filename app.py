@@ -1770,8 +1770,10 @@ with right:
                             + " ".join(f"<span class='pill warn'>{_h.escape(m)}</span>"
                                        for m in CRIT_OPEN), unsafe_allow_html=True)
             elif R is not None and rep.blockers:
-                st.caption("Everything essential is now answered — press the button to "
-                           "re-check.")
+                # said only when a missing answer was all that held it
+                st.caption("Everything essential is now answered — press the button to re-check."
+                           if all("the notice cannot state this without it" in b for b in rep.blockers) else
+                           "Deal with each point marked “blocked” above, then press the button to re-check.")
             if R is not None and rep.blockers:
                 opt = missing_optional(KIND, CASE)
                 if opt:

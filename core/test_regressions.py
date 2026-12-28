@@ -3388,3 +3388,22 @@ def test_round_six_custody_clause_is_a_note_over_a_typed_obligation():
     D.build(kind, c, notes)
     assert "Clause 3.1 of the Agreement" not in text(kind, c)
     assert any("Clause 3.1" in n and "Consider adding" in n for n in notes)
+
+
+@pytest.mark.parametrize("period", ["not less than 90 (ninety) days' prior written notice", "at least 90 (ninety) days",
+                                    "a minimum period of 90 (ninety) days", "90 (ninety) days' written notice",
+                                    "a period of not less than 90 (ninety) days"])
+def test_round_six_termination_takes_effect_on_one_date(period):
+    # Hosted check, 28.12.2026: "to take effect on the expiry of not less than 90 (ninety) days".
+    t = _r6_text("termination", notice_period=period)
+    assert "to take effect on the expiry of 90 (ninety) days from the date of receipt of this notice" in t
+
+
+def test_round_six_a_step_an_order_only_allows_is_shown_not_stated():
+    doc = _Doc("Movement passes may be obtained on application to the Tahsildar, Dombivli.\n\n"
+               "Priority allocation on recommissioning to the affected schedule.")
+    f = A._complete("fm", {}, [doc], A.Found(values={"mitigation": "A surveyor was appointed."}), chat=_say(
+        _1="The Company applied to the Tahsildar, Dombivli for movement passes.",
+        _2="Priority allocation on recommissioning will be given to the affected schedule."))
+    assert "Tahsildar" not in f.values["mitigation"] and "Priority allocation on recommissioning" in f.values["mitigation"]
+    assert any("Movement passes may be obtained" in n and "Consider adding" in n for n in f.notes)

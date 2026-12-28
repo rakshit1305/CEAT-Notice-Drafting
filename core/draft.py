@@ -3780,6 +3780,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 np_ = re.sub(r"(?i)\s+(?:prior\s+)?(?:written\s+)?notice$", "",
                              C.strip_end(C.fit_inline(case.get("notice_period"))))
                 np_ = re.sub(r"(?i)(days|weeks|months)['\u2019]$", r"\1", np_)
+                # "not less than 90 days" is what the clause requires; the date
+                # termination takes effect has to be one date (hosted, 28.12.2026)
+                np_ = re.sub(r"(?i)^(?:a\s+)?(?:(?:period\s+of\s+)?(?:not?\s+less\s+than|at\s+least)|minimum(?:\s+period)?(?:\s+of)?)\s+"
+                             r"(?:a\s+period\s+of\s+)?", "", np_)
                 li.append(f"Accordingly, the Company hereby gives notice of termination of the Agreement "
                           f"under Clause {cl}, such termination to take effect on the expiry of {np_} from "
                           "the date of receipt of this notice (“the Effective Date”). Until the Effective "

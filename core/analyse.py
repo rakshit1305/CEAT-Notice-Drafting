@@ -1298,11 +1298,15 @@ _DOC_FACTS = {
     ]),
     "fm": ("mitigation", [
         ("the application for a pass or permission",
-         r"\b(?:appl(?:ied|ication|ying)|request(?:ed)?)\b[^.;]{0,140}?\b(?:pass(?:es)?|permission|permit|exemption)\b",
+         r"\b(?:appl(?:y|ied|ications?|ying)|request(?:ed)?|sought|seek(?:ing)?|obtain\w*)\b[^.;]{0,140}?"
+         r"\b(?:pass(?:es)?|permissions?|permits?|exemptions?)\b|"
+         r"\b(?:pass(?:es)?|permissions?|permits?|exemptions?)\b[^.;]{0,140}?\b(?:appl(?:y|ied|ications?|ying)|request(?:ed)?|sought|"
+         r"obtain\w*)\b",
          r"\b(?:pass(?:es)?|permission|permit|exemption)\b"),
         ("the allocation of available stock",
-         r"\b(?:allocat\w+|priorit\w+)\b[^.;]{0,140}?\b(?:stock|suppl\w+|schedule\w*|order\w*|despatch\w*|tyres|customer\w*)\b|"
-         r"\b(?:stock|suppl\w+|despatch\w*|tyres)\b[^.;]{0,140}?\b(?:allocat\w+|priorit\w+)\b",
+         r"\b(?:allocat\w+|priorit\w+)\b[^.;]{0,140}?\b(?:stock|suppl\w+|schedule\w*|order\w*|despatch\w*|tyres|customer\w*|"
+         r"recommission\w*|restart\w*|resum\w+|restor\w+|production)\b|"
+         r"\b(?:stock|suppl\w+|despatch\w*|tyres|recommission\w*|restart\w*|resum\w+|restor\w+|production)\b[^.;]{0,140}?\b(?:allocat\w+|priorit\w+)\b",
          r"\b(?:allocat\w+|priorit\w+)\b"),
     ]),
 }
@@ -1375,6 +1379,10 @@ def _complete(kind: str, case: dict, docs: list[Doc], found: Found, chat=None) -
             found.notes.append(f"The check for facts left out of the answers could not be worded ({type(e).__name__}).")
         for i, (n, t, rx) in enumerate(miss, 1):
             s = re.sub(r"\s+", " ", str(got.get(str(i)) or "")).strip() if isinstance(got, dict) else ""
+            # what an order allows or asks for is not a step anyone has taken:
+            # shown to the person in a note, never stated in the notice
+            if kind == "fm" and re.search(r"(?i)\b(?:may|can|could|should|required?|advised|recommend\w*|proposed?)\b", t):
+                continue
             if s and C.faithful(t, s)[0] and re.search("(?i)" + rx, s) and not re.search(r"(?i)\be-?mail|\binternal\b", s):
                 add[n] = C.strip_end(s) + "."
     for n, t, _r in miss:
