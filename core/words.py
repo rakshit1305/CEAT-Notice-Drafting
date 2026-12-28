@@ -226,6 +226,21 @@ def fmt_date(value) -> str:
     return d.strftime("%d.%m.%Y") if d else (str(value) if value else "")
 
 
+_APPROX = re.compile(r"(?i)^\s*(?:on\s+or\s+(?:about|around|before)|about|around|approx(?:\.|imately)?(?:\s+on)?|circa|"
+                     r"c\.|~|or\s+about)\s*|\s*\(?(?:approx(?:\.|imately)?|or\s+(?:so|thereabouts|about))\)?\s*$")
+
+
+def loose_date(value):
+    """(date, approximate?) — "about 22.11.2026" is a date given as an
+    approximate one, which a notice states "on or about" (round six)."""
+    d = parse_date(value)
+    if d:
+        return d, False
+    t = _APPROX.sub("", str(value or "")).strip()
+    d = parse_date(t)
+    return (d, True) if d else (None, False)
+
+
 def iso(value) -> str:
     d = parse_date(value)
     return d.isoformat() if d else ""

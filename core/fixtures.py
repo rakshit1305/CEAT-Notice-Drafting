@@ -60,7 +60,8 @@ _S138_INVOICES = [
 _S138_CHEQUES = [
     {"no": "004512", "date": "2026-06-12", "amt": "200000",
      "bank": "HDFC Bank Ltd., Sector 17-B, Chandigarh",
-     "dis": "2026-06-20", "reason": "Funds Insufficient", "memo": "2026-06-20"},
+     "dis": "2026-06-20", "reason": "Funds Insufficient", "memo": "2026-06-20",
+     "memo_recd": "2026-06-22"},
 ]
 
 S138 = {

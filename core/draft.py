@@ -18,7 +18,7 @@ from .config import blank
 from . import schema as SCHEMA
 from . import normalise as NORM
 from .schema import label, part_paid, rows, without_placeholders
-from .words import find_dates, fmt_amount, fmt_date, fmt_window, house_words, inr, parse_date, to_float, to_words, window
+from .words import find_dates, fmt_amount, fmt_date, fmt_window, house_words, inr, loose_date, parse_date, to_float, to_words, window
 
 MODES_DEFAULT = "BY SPEED POST"
 
@@ -121,41 +121,36 @@ def _per_cheque(dates: list) -> tuple[str, bool]:
 
 
 def in_time_line(case, chq) -> str:
-    """"Issued within 30 days of the bank memo" — said only when every cheque
-    has a memo date and the notice date is within 30 days of each. The memo is
-    received on or after its date, so this cannot overstate."""
+    """"Received by the Company on …, issued within 30 days of such receipt" —
+    said on the dates the bank's memos were received, which is what proviso (b)
+    runs from. Until those are given the date is an open blank and validate
+    holds the notice: "received on or after those dates" was a hedge the
+    testers' lawyers refused (decisions of 28.12.2026)."""
     nd = parse_date(case.get("notice_date"))
     if not nd or not chq:
         return ""
     word = "cheques" if len(chq) > 1 else "cheque"
-    # When the memos were received is the fact proviso (b) turns on: stated
-    # when given (final fix list, round four), the memo date otherwise.
-    recd = [parse_date(str(c.get("memo_recd") or "").strip()) for c in chq]
-    if all(recd) and all(0 <= (nd - r_).days <= 30 for r_ in recd):
-        when, resp = _per_cheque(recd)
-        memo_w = "memos" if len(chq) > 1 else "memo"
-        return (f"That the bank's return {memo_w} in respect of the said {word} {'were' if len(chq) > 1 else 'was'} "
-                f"received by the Company on {when}" + (" respectively" if resp else "")
-                + ", and this notice is issued within 30 (thirty) days of such receipt, as required by proviso "
-                  "(b) to Section 138 of the Negotiable Instruments Act, 1881.")
-    memos = []
-    for c in chq:
-        m = parse_date(str(c.get("memo") or "").strip() or str(case.get("memo_date") or "").strip())
-        if not m or not 0 <= (nd - m).days <= 30:
-            return ""
-        memos.append(m)
-    # The memo dates, stated (round five: "within 30 days of the bank's
-    # information" with no date in it). A memo is received on or after its
-    # date, so this cannot overstate.
-    when, resp = _per_cheque(memos)
     memo_w = "memos" if len(chq) > 1 else "memo"
-    return (f"That the bank's return {memo_w} in respect of the said {word}, dated {when}"
-            + (" respectively" if resp else "")
-            + f", {'were' if len(chq) > 1 else 'was'} received by the Company on or after "
-            + ("those dates" if len(set(memos)) > 1 else "that date")
-            + ", and this notice is issued within 30 (thirty) days of receipt of that information, as required by "
-              "proviso (b) to Section 138 of the Negotiable Instruments Act, 1881.")
-
+    got = [loose_date(c.get("memo_recd")) for c in chq]
+    recd = [d for d, _a in got]
+    if any(d and not 0 <= (nd - d).days <= 30 for d in recd):
+        return ""
+    if all(recd):
+        when, resp = _per_cheque(recd)
+        if any(a for _d, a in got):
+            if resp:
+                each = [("on or about " if a else "on ") + fmt_date(d) for d, a in got]
+                when = ", ".join(each[:-1]) + " and " + each[-1]
+            else:
+                when = "on or about " + when
+        else:
+            when = "on " + when
+    else:
+        when, resp = "on " + blank("date the bank's return memo was received"), False
+    return (f"That the bank's return {memo_w} in respect of the said {word} {'were' if len(chq) > 1 else 'was'} "
+            f"received by the Company {when}" + (" respectively" if resp else "")
+            + ", and this notice is issued within 30 (thirty) days of such receipt, as required by proviso "
+              "(b) to Section 138 of the Negotiable Instruments Act, 1881.")
 
 
 def multi(case) -> bool:
@@ -568,7 +563,7 @@ def _restore_est(t: str) -> str:
     work plan ("comprising de-watering 5 days, electrical inspection 6 days…"),
     which belongs in the incident report, not in a notice to the buyer."""
     t = re.sub(r"(?i),?\s*comprising\s+[^;.]*", "", str(t or ""))
-    m = re.match(r"(?i)^\s*(?:the\s+expected\s+impact\s+and\s+duration\s+is\s+)?(approximately|about|around)\s+(\d+\s*days?\s+from\s+the\s+date\s+of\s+the\s+event)"
+    m = re.match(r"(?i)^\s*(?:the\s+expected\s+impact\s+and\s+duration\s+is\s+)?(approximately|about|around)\s+(\d+\s*days?\s+from\s+(?:the\s+date\s+of\s+the\s+event|\d{2}\.\d{2}\.\d{4}))"
                  r"(.*)$", t, re.S)
     if m:
         t = f"The Company presently estimates that normal operations will resume {m.group(1).lower()} {m.group(2)}{m.group(3)}"
@@ -731,6 +726,52 @@ def schedule_unit(case: dict, unit: str = "") -> str:
     return m.group(1).lower() + "s" if m else ""
 
 
+_CAPS_WORD = re.compile(r"[A-Z]{2,}(?:['\u2019-][A-Z]+)*")
+_KEEP_CAPS = {"CEAT", "GST", "TDS", "NEFT", "RTGS", "UTR", "LLP", "INR", "FIR", "NH", "TBR", "PCR", "LCV", "OEM", "SKU",
+              "UPI", "PAN", "CN", "DN", "PO", "LR", "GR", "SAP", "MRP", "MIDC", "GIDC", "SIDCO", "II", "III", "IV"}
+
+
+def remark(text, case: dict) -> str:
+    """A Schedule remark as the notice says it: "LOST IN GODOWN FIRE
+    21.11.2026; lying at the Transporter's Khurda transit godown on 21.11.2026"
+    -> "lost in godown fire 21.11.2026; lying at your Khurda transit godown"
+    (round six). Capitals only where the rest of the matter has them, one date
+    once in a cell, and the other side is "you"."""
+    t = re.sub(r"\s+", " ", C.house_dates(str(text or ""))).strip()
+    if not t:
+        return t
+    parts = re.split(r"\s*;\s*", t)
+    seen_case = None
+    out = []
+    for k, x in enumerate(parts):
+        ws = [w for w in re.findall(r"[A-Za-z][A-Za-z'\u2019-]*", x) if len(w) > 1]
+        shout = [w for w in ws if _CAPS_WORD.fullmatch(w) and w not in _KEEP_CAPS]
+        if len(shout) >= 2 and len(shout) >= 0.6 * len([w for w in ws if w not in _KEEP_CAPS]):
+            if seen_case is None:
+                blob = " ".join(str(v) for kk, v in case.items() if isinstance(v, str) and kk != "_narrative")
+                blob += " " + " ".join(p_ for r_ in rows(case, "schedule") for p_ in [str(r_.get("finding") or "")])
+                # a name is a word capitalised in the middle of a sentence
+                seen_case = {m.group(1).lower(): m.group(1) for m in re.finditer(r"(?<=[a-z,] )([A-Z][a-z]{2,})\b", blob)}
+            x = re.sub(r"[A-Za-z][A-Za-z'\u2019-]*", lambda m: m.group(0) if (
+                m.group(0) in _KEEP_CAPS or not _CAPS_WORD.fullmatch(m.group(0)) or re.search(
+                    r"[\d/]$", x[:m.start()]) or re.match(r"[\d/]", x[m.end():])) else
+                seen_case.get(m.group(0).lower(), m.group(0).lower()), x)
+            if k == 0:
+                x = C.cap_first(x)
+        out.append(x)
+    t = "; ".join(out)
+    first = {}
+    def once(m):
+        d = m.group(2)
+        if d in first:
+            return ""
+        first[d] = True
+        return m.group(0)
+    t = re.sub(r"(\s*,?\s*(?:(?:on|dated|as\s+on)\s+)?)(\d{2}\.\d{2}\.\d{4})", once, t)
+    t = re.sub(r"\s+([;,.])", r"\1", t)
+    return re.sub(r"(?:;\s*)+$", "", C.house_you(t)[0]).strip()
+
+
 def schedule_parts(case: dict, unit: str = "") -> dict | None:
     """The item-by-item particulars as a Schedule with a total. For a notice
     that rests on 19 false claims or a run of unpaid invoices, these are the
@@ -751,7 +792,7 @@ def schedule_parts(case: dict, unit: str = "") -> dict | None:
         if key:
             groups.setdefault(key, []).append(to_float(r.get("amt")) or 0)
     body = [[r.get("ref") or blank("reference"), fmt_date(r.get("date")) or "—",
-             fmt_amount(r.get("amt")) or "—", r.get("finding") or "—"] for r in sched]
+             fmt_amount(r.get("amt")) or "—", remark(r.get("finding"), case) or "—"] for r in sched]
     summary = []
     if len(groups) > 1:
         # "in 4 claims, the serial number had been buffed; in 4 claims, …" — the
@@ -1029,6 +1070,85 @@ def _jurisdiction(place: str, opener: bool = True) -> str:
     if not opener:
         t = re.sub(r"^Without prejudice to the Company['\u2019]s other rights,\s*any\b", "Any", t)
     return t
+
+
+# Where the agreement sends disputes to arbitration the notice does too, and
+# does not threaten the courts in its place (testers' decision for every type,
+# 28.12.2026). A cheque prosecution, a trade mark suit and a consumer complaint
+# are not disputes under the agreement and are left alone.
+ARB_KINDS = ("recovery", "breach", "termination", "renewal", "price", "fm", "generic")
+_THREAT_V = (r"(?:initiate|institute|commence|take|file|pursue|start)\s+(?:such\s+|any\s+|all\s+)?(?:appropriate\s+|necessary\s+|"
+             r"suitable\s+|further\s+)?(?:(?P<crim1>civil\s+(?:and|as\s+well\s+as|and/or)\s+criminal)\s+)?(?:legal\s+|civil\s+|"
+             r"court\s+|recovery\s+)*(?:proceedings?|action|suits?)(?P<crim2>,?\s+civil\s+as\s+well\s+as\s+criminal,?)?"
+             r"(?:\s+(?:before|in)\s+(?:the\s+)?(?:competent\s+|appropriate\s+)?(?:courts?|forum)(?:\s+(?:at|in|of)\s+"
+             r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?|\s+of\s+competent\s+jurisdiction)?)?(?:\s+against\s+you)?"
+             r"(?:\s+as\s+(?:it|the\s+Company)\s+may\s+be\s+advised)?")
+_COURT_THREAT = re.compile(r"(?P<subj>\b[Tt]he\s+Company\s+(?:(?:will|shall|may|would|can)\s+)(?:be\s+(?:constrained|compelled|forced|"
+                     r"entitled|at\s+liberty)\s+to\s+)?)?(?<![a-z])" + _THREAT_V)
+_AGR_NAMED = re.compile(r"\b((?:[A-Z][A-Za-z&-]+\s+(?:and\s+|of\s+)?){1,6}Agreement)\b")
+
+
+def arb_clause(case: dict, said: str = "") -> str:
+    """"Clause 20.1 of the Agreement" — the arbitration clause as this notice
+    refers to it, or "" when the agreement has none."""
+    dc = str(case.get("dispute_clause") or "").strip()
+    if not dc or re.match(r"(?i)(?:no|none|nil|n/?a)\b", dc):
+        return ""
+    m = re.search(_CLAUSE_NO, dc)
+    if re.search(r"(?i)[(\u201c\"]the\s+Agreement[)\u201d\"]", said):
+        agr = "the Agreement"
+    else:
+        nm = str(case.get("agreement_name") or "").strip()
+        if not nm:
+            mm = _AGR_NAMED.search(said) or _AGR_NAMED.search(
+                " ".join(str(case.get(k) or "") for k in ("relationship", "gen_facts", "background")))
+            nm = re.sub(r"^(?:Under|The|This|By|In)\s+(?:the\s+)?", "", mm.group(1)) if mm else ""
+        agr = ("the " + re.sub(r"(?i)^the\s+", "", nm)) if nm else "the agreement between the parties"
+    return (f"Clause {m.group(0)} of {agr}" if m else f"the arbitration clause of {agr}")
+
+
+def arbitrate(t: str, ref: str) -> str:
+    """A threat of legal proceedings -> a reference to arbitration."""
+    def one(m):
+        crim = m.group("crim1") or m.group("crim2")
+        lead = m.group("subj") or ""
+        if lead:
+            lead = ("The" if lead[0] == "T" else "the") + " Company shall "
+        out = f"{lead}refer the dispute to arbitration in terms of {ref}"
+        if crim:
+            out += ", and " + ("shall " if lead else "") + "initiate appropriate criminal proceedings against you"
+        rest = m.string[m.end():]
+        if re.match(r"\s+(?:at|entirely)\s+", rest):
+            out += ","
+        elif re.match(r"\s+(?:for|to\s+recover)\b", rest):
+            out += ", including"
+        return out
+    return _COURT_THREAT.sub(one, t)
+
+
+def _arbitrate_all(li: list, case: dict, kind: str, note) -> bool:
+    """The whole body turned to arbitration; True when a threat was replaced."""
+    if kind not in ARB_KINDS or not arb_clause(case):
+        return False
+    said = " ".join(x if isinstance(x, str) else str(x[0]) for x in li)
+    ref = arb_clause(case, said)
+    hit = False
+    for i, x in enumerate(li):
+        if isinstance(x, str):
+            y = arbitrate(x, ref)
+            if y != x:
+                li[i], hit = (Whole(y) if isinstance(x, Whole) else y), True
+        elif isinstance(x, tuple):
+            head = arbitrate(x[0], ref)
+            lay = dict(x[1])
+            if lay.get("sub"):
+                lay["sub"] = [arbitrate(z, ref) for z in lay["sub"]]
+            if head != x[0] or lay.get("sub") != x[1].get("sub"):
+                li[i], hit = (head, lay), True
+    if hit:
+        note(f"The agreement refers disputes to arbitration, so the notice says the Company will refer the dispute "
+             f"to arbitration under {ref} instead of threatening court proceedings.")
+    return hit
 
 
 def dealer_status(case: dict) -> str:
@@ -1446,6 +1566,15 @@ def stock_para(case: dict, wind: str = "", note=None, gs: dict | None = None):
                     if alt_ else "No clause is cited in the goods paragraph. ")
                  + "Check this.")
         cl = alt_
+    if (raw_held and not cl and not other_ and case.get("_clauses")
+            and not re.search(r"(?i)\bconsign|\bon\s+loan\b|\bequipment\b|\bbail|\bproperty\b", raw_held)
+            and not (wind and _COMPANY_GOODS.search(str(wind)))):
+        # Stock sold to a dealer is the dealer's unless a clause keeps title;
+        # the attached agreement has none (testers' decision, 28.12.2026).
+        if note:
+            note("The attached agreement has no clause keeping title to the goods with the Company, so the notice "
+                 f"does not claim “{C.strip_end(raw_held)[:80]}” as the Company's property.")
+        return ""
     lead_ = (f"The following goods in your possession are, and remain, the property of the Company"
              + (f" under Clause {cl} of the Agreement" if cl else ""))
     # "Equipment on loan still lying at the premises: …. Unsold consignment
@@ -1741,6 +1870,13 @@ def demand_assets(case: dict) -> tuple[str, dict] | None:
     return ("The equipment to be returned is identified as follows:", dict(head=head, rows=body))
 
 
+_CLAUSE_NO = r"\d+(?:\.\d+)*(?:\([a-z0-9]{1,4}\))*"
+
+
+def _clause_nos(v) -> list:
+    return list(dict.fromkeys(re.findall(_CLAUSE_NO, str(v or ""))))
+
+
 def also_cited(case: dict) -> list:
     """Clauses the obligation text itself names besides the one cited: the
     recital and the Ref line cite them too ("Clause 12.1 read with Clause
@@ -1760,6 +1896,10 @@ def also_cited(case: dict) -> list:
 
 def _cited(case: dict, cl: str) -> str:
     more = also_cited(case)
+    own = _clause_nos(cl)
+    if len(own) > 1 and not re.search(r"(?i)[a-z]{3,}", cl):
+        # "Clause 9.1, 11.1" after "Clause": one list, each clause once
+        cl = ", ".join(own[:-1]) + " and " + own[-1]
     return cl + "".join(f" read with Clause {c}" for c in more) if more and cl else cl
 
 
@@ -1790,11 +1930,21 @@ def cap_para(case: dict) -> str:
     # 25,00,000/- …, provided that the said limit shall NOT apply … where …").
     # "does not limit the present claim, because [the cap]" argued backwards:
     # the reason is the proviso, so the paragraph says that.
-    pm = re.search(r"(?i)^(?P<cap>.*?\b(?:shall\s+not\s+exceed|limited\s+to|capped\s+at|not\s+be\s+liable)\b.*?),?\s*"
-                   r"provided\s+(?:always\s+)?that\s+(?P<prov>.+)$", ans)
+    # "Clause 9.3 caps liability at …, but states that the limit shall NOT
+    # apply …" is the same thing said another way (round six).
+    ans_ = C.sentences(ans)
+    pm = re.search(r"(?i)^(?P<cap>.*?\b(?:shall\s+not\s+exceed|limit(?:s|ed)?\b[^.;]{0,60}?\bto|cap(?:s|ped)?\b[^.;]{0,60}?\bat|"
+                   r"not\s+be\s+liable|maximum\s+of)\b.*?),?\s*(?:;\s*)?"
+                   r"(?:provided\s+(?:always\s+|however,?\s+)?that|(?:but|however,?|and)\s+(?:it\s+|the\s+clause\s+|the\s+proviso\s+)?"
+                   r"(?:also\s+)?(?:states?|provides?|says|adds|stipulates?)\s+that|(?:except|save)\s+that|but)\s+"
+                   r"(?P<prov>(?:the|this|that|such|said)\b.+)$", C.strip_end(ans_[0]), re.S) if ans_ else None
+    if pm and not re.search(r"(?i)\bnot\s+(?:\w+\s+)?apply\b|\bnot\s+be\s+(?:limited|capped)\b", pm.group("prov")):
+        pm = None
     if pm:
         prov = pm.group("prov")
         prov = re.sub(r"\bNOT\b", "not", prov)
+        prov = re.sub(r"(?i)^(?:the|this|that|such)\s+(limit|cap|limitation)\s+shall\s+not\s+apply",
+                      r"the \1 does not apply", prov)
         prov = re.sub(r"(?i)^the\s+said\s+(limit|cap|limitation)\s+shall\s+not\s+apply", r"the \1 does not apply", prov)
         prov = re.sub(r"(?i)\bshall\s+be\s+liable\b", "is liable", prov)
         prov = re.sub(r"(?i)\bthe\s+([a-z]+(?:\s+[a-z]+)?)\s+of\s+the\s+(?:Transporter|Dealer|Distributor|Agent|"
@@ -1804,12 +1954,39 @@ def cap_para(case: dict) -> str:
         prov, _ = C.house_you(prov)
         prov = re.sub(r"(?i)\byou\s+was\b", "you were", prov)
         return (f"The Company has considered {where}. The limit in that Clause does not apply to the present "
-                f"claim: by its proviso, {C.lower_first(C.strip_end(prov))}.")
+                f"claim: by its proviso, {C.lower_first(C.strip_end(prov))}."
+                # what follows the proviso: the facts that bring the claim within it
+                + "".join(" " + C.end_stop(C.cap_first(C.house_you(x)[0])) for x in ans_[1:]))
+    ans = C.house_you(C.quiet(ans))[0]
+    # "Clause 9.3 …" straight after "considered Clause 9.3": it, not the number again
+    if num:
+        ans = re.sub(r"(?i)^clause\s+" + re.escape(num) + r"(?![\d(.])", "it", ans)
     if re.search(r"(?i)\b(?:it\s+)?(?:does|do)\s+apply\b|\bapplies\b|\breduced\s+to\b|\blimited\s+to\b|\bcapped\b", ans):
         return (f"The Company has considered {where}{said}. Accordingly, "
                 f"{C.lower_first(ans)}.")
     return (f"The Company has considered {where}{said}. That provision does not "
             f"limit the present claim, because {C.lower_first(ans)}.")
+
+
+_KEEP_PERFORMING = re.compile(r"(?i)\b(?:until|up\s+to|till|pending|during)\b[^.;]{0,60}\b(?:effective\s+date|notice\s+period|termination)\b"
+                              r"[^.;]{0,60}\b(?:continue|perform)|\bcontinue\s+to\s+perform\b[^.;]{0,80}\b(?:until|up\s+to|till|during)\b")
+
+
+def repurchase_para(case: dict) -> str:
+    """The Company's option to take back unsold stock, reserved (testers'
+    decision, 28.12.2026). Only where the attached agreement gives one."""
+    from . import clauses as K
+    wd = str(case.get("wind_down") or "")
+    if re.search(r"(?i)\bre-?purchase|\bbuy\s+back\b", wd):
+        return ""
+    r = K.repurchase_option(case.get("_clauses"))
+    if not r:
+        return ""
+    no, price = r
+    stmt = re.search(r"(?i)\bstatement\b|\binventory\b|\blist\s+of\b", wd)
+    return (f"The Company reserves its option under Clause {no} to repurchase the unsold stock"
+            + (f" at {price}" if price else "")
+            + (", to be exercised after the statement is received." if stmt else "."))
 
 
 def undertaking_default(cease_by: str) -> str:
@@ -1881,18 +2058,133 @@ _AFFECTED_ROW = re.compile(r"(?i)\bnon-?\s?divertible|\b(?:not|cannot|can't|coul
                            r"met|delivered)|\bnot\s+divertible|\bindivertible")
 
 
+_ROW_MARK = re.compile(r"(?i)[,;\s\u2013(-]+(?:prevented|affected|unaffected|not\s+(?:affected|prevented|claimed)|divertible(?:\s+to\s+"
+                       r"[A-Z]\w+)?|to\s+be\s+(?:supplied|met)\s+from\s+[A-Z]\w+|met\s+from\s+[A-Z]\w+|can\s+be\s+(?:supplied|met)"
+                       r"\s+from\s+[A-Z]\w+)\)?\s*$")
+# "11R22.5 16PR", "295/80 R22.5", "10.00-20 16PR": what tells one row from another
+_SIZE = re.compile(r"(?i)(?<![\w/.])(?:\d{1,3}(?:\.\d{1,2})?(?:/\d{2,3})?\s?R\s?\d{2}(?:\.\d)?|\d{1,2}\.\d{2}\s?-\s?\d{2}|"
+                   r"\d{2,3}/\d{2,3}\s?-\s?\d{2}(?:\.\d)?)(?![\w/])")
+_NOT_HIT = re.compile(r"(?i)\b(?:not\s+(?:be\s+)?(?:affected|prevented|claim\w*)|un-?affected|(?:can|will|shall)\s+(?:be\s+)?(?:suppl\w+|"
+                      r"met|meet|deliver\w*|divert\w*)|not\s+claiming)\b")
+_HIT = re.compile(r"(?i)\b(?:prevented|affected|stopped|cannot\s+(?:be\s+)?(?:suppl\w+|deliver\w*|met|meet|despatch\w*|dispatch\w*)|"
+                  r"undeliverable)\b")
+
+
+def _size_key(t: str) -> str:
+    m = _SIZE.search(re.sub(r"\b\d{2}\.\d{2}\.\d{4}\b", " ", str(t or "")))
+    return re.sub(r"[\s-]", "", m.group(0)).upper() if m else ""
+
+
+def _row_hit(row: dict, told: str):
+    """True when the affected-obligations text says this row's quantity is
+    prevented, False when it says it is not, None when it does not say."""
+    key = _size_key(row.get("period"))
+    n = to_float(row.get("pend")) or to_float(row.get("sched"))
+    if not key or not n:
+        return None
+    for sent in C.sentences(told):
+        # each count with the words up to the next count: "supply 600 … from
+        # Nashik, and the Nashik quantities of 520 … and 380 … are not affected"
+        cuts = [m for m in re.finditer(r"(?<![\w./-])(\d[\d,]*)\s+(?:nos\.?\s+)?(?:tyres?|units?|tubes?|flaps?)\b", sent)]
+        for m in cuts:
+            if (to_float(m.group(1)) or 0) != n:
+                continue
+            seg_end = next((c.start() for c in cuts if c.start() > m.start()), len(sent))
+            if _size_key(sent[m.end():seg_end]) not in ("", key):
+                continue
+            # the verb may stand before the count or after the last one listed
+            clause = re.split(r"(?i),\s+and\s+(?:the|only)\s+|;\s*|,\s+while\s+|,\s+but\s+", sent[:m.start()])[-1] \
+                + re.split(r"(?i),\s+and\s+the\s+|;\s*|,\s+while\s+|,\s+but\s+", sent[m.start():])[0]
+            if _NOT_HIT.search(clause):
+                return False
+            if _HIT.search(clause):
+                return True
+    return None
+
+
+# "The restoration estimate includes de-watering for five days, electrical
+# inspection and certification for six days, …": how long the plant takes to
+# restart, not a step to mitigate (testers' decision, 28.12.2026).
+_DURATION = re.compile(r"(?i)\b(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|\w+teen|twenty(?:[\s-]\w+)?)\s*(?:\([a-z -]+\)\s*)?"
+                       r"(?:working\s+)?(?:days?|weeks?)\b")
+_ESTIMATE = re.compile(r"(?i)\b(?:restoration|restart|resumption|recovery|time)\b[^.;]{0,40}\b(?:estimate[sd]?|schedule|timeline|plan)\b|"
+                       r"\bestimate[sd]?\b[^.;]{0,60}\b(?:days?|weeks?|resum\w+|restor\w+|restart\w*)\b")
+# the plant's own name, then at most why it can be done from there
+_PLANT = (r"(?P<where>(?:the\s+|its\s+)?(?:Company's\s+)?(?-i:[A-Z][\w-]*(?:\s+[A-Z][\w-]*)*)"
+          r"(?:\s+(?:plant|factory|works|unit|facility|depot|warehouse))?)"
+          r"(?:\s*,?\s+(?:because|as|since|where|which|whose|while|so|following|after)\b.*)?\s*$")
+_ELSEWHERE = re.compile(r"(?i)^(?:the\s+company\s+|ceat(?:\s+limited)?\s+|we\s+)?(?:(?:can|will|shall|is\s+able\s+to)\s+(?:also\s+)?|is\s+|has\s+"
+                        r"(?:arranged\s+to\s+|offered\s+to\s+)?)?(?:suppl(?:y|ying|ied)|meet(?:ing)?|divert(?:ing|ed)?|deliver(?:ing)?)\s+"
+                        r"(?P<what>(?:the\s+)?\d[\d,]*\s+.+?)\s+from\s+" + _PLANT)
+_ELSEWHERE_P = re.compile(r"(?i)^(?P<what>(?:the\s+)?\d[\d,]*\s+.+?)\s+(?:(?:can|will|shall|are\s+to|is\s+to)\s+be|are\s+being|is\s+being|are|is)\s+"
+                          r"(?:supplied|met|diverted|delivered|divertible)\s+(?:from|to)\s+" + _PLANT)
+
+
+def _elsewhere(x: str) -> str:
+    """"CEAT can supply 600 tyres of 295/80 R22.5 from Nashik" -> "the supply
+    of 600 tyres of 295/80 R22.5 from Nashik"."""
+    t = C.strip_end(C.clean(x))
+    m = _ELSEWHERE.match(t) or _ELSEWHERE_P.match(t)
+    if not m or re.search(r"(?i)\bnot\b|\bcannot\b", t):
+        return ""
+    what = re.sub(r"(?i)^the\s+", "", m.group("what"))
+    return f"the supply of {what} from {m.group('where')}"
+
+
+def mitigation_steps(items: list, case: dict) -> tuple[list, list, str]:
+    """(steps, estimates left out, the supply step). The supply of part of the
+    order from another plant is a step; it was dropped as repeating the
+    affected paragraph until the testers' decision of 28.12.2026. When only
+    that paragraph says it, it is taken from there."""
+    out, est, sup = [], [], ""
+    for x in items:
+        if (_ESTIMATE.search(x) and _DURATION.search(x)) or len(_DURATION.findall(x)) >= 2:
+            est.append(x)
+            continue
+        if re.search(r"(?i)\bnot\s+affected\b|\bunaffected\b", x):
+            continue
+        e = _elsewhere(x)
+        if e:
+            sup = sup or e
+            out.append(e)
+            continue
+        out.append(x)
+    if not sup:
+        for sent in C.sentences(str(case.get("affected") or "")):
+            for part in re.split(r"(?i);\s*|:\s+|,\s+(?:and|but|while)\s+(?=the\b|\d|[A-Z])", C.strip_end(sent)):
+                e = _elsewhere(part)
+                if e:
+                    sup = e
+                    break
+            if sup:
+                out.append(sup)
+                break
+    figs = lambda t: set(re.findall(r"\d+(?:[.,/-]\d+)*", t))
+    if sup:
+        # said once: "Nashik is supplying the 600 tyres" beside the step itself
+        out = [x for x in out if x == sup or not (figs(x) and figs(x) <= figs(sup) and re.search(r"(?i)\bsuppl|\bdivert", x))]
+    return list(dict.fromkeys(out)), est, sup
+
+
 def fm_rows(case: dict) -> tuple[list, list]:
-    """(rows claimed, rows left out as not affected)."""
+    """(rows claimed, rows not claimed). Read from the row's own label
+    ("…, unaffected") or, where the labels are plain, from the affected-
+    obligations text (round six: four plain rows totalled 2,400 pending over a
+    paragraph that claimed 900). Unless every row can be placed and one of
+    them is claimed, all are taken as claimed."""
     qty = [r for r in rows(case, "quantities") if str(r.get("period") or "").strip()]
+    told = str(case.get("affected") or "") + " " + str(case.get("relief") or "")
     def out_(r):
         p_ = str(r.get("period") or "")
         return bool(_NOT_AFFECTED_ROW.search(p_)) and not _AFFECTED_ROW.search(p_)
-    keep = [r for r in qty if not out_(r)]
-    if not keep or len(keep) == len(qty):
+    off = [out_(r) for r in qty]
+    if not any(off):
+        hits = [_row_hit(r, told) for r in qty]
+        if any(h is True for h in hits) and all(h is not None for h in hits):
+            off = [h is False for h in hits]
+    if not any(off) or all(off):
         return qty, []
-    keep = [dict(r, period=re.sub(r"(?i)[,;\s\u2013-]+\(?(?:prevented|affected)\)?\s*$", "", str(r.get("period"))))
-            for r in keep]
-    return keep, [r for r in qty if out_(r)]
+    return [r for r, o in zip(qty, off) if not o], [r for r, o in zip(qty, off) if o]
 
 
 def _qn(v) -> str:
@@ -2144,8 +2436,63 @@ def criminal_para(case: dict, goods: str, lead: str = "") -> str:
                    GAINER="yourselves" if multi(case) else "yourself"))
 
 
+_GOODS_LOST = re.compile(r"(?i)\b(?:fire|theft|stolen|flood\w*|burglary|destroy\w*|gutted|total\s+loss|damaged|lost)\b")
+_IN_THEIR_HANDS = re.compile(r"(?i)\b(?:godown|warehouse|premises|depot|yard|custody|possession|transit)\b")
+
+
+def with_custody(case: dict) -> tuple[dict, str]:
+    """(case, note). Goods lost in the other side's hands, under an agreement
+    with a safe-custody clause the obligation leaves out: the duty is pleaded
+    from the clause's own words (round six: a godown fire notice cited only
+    insurance and sub-contracting). An obligation the person typed is left as
+    it is, with a note."""
+    from . import clauses as K
+    ob = str(case.get("obligation") or "").strip()
+    facts = str(case.get("breach_facts") or "")
+    if not ob or not (_GOODS_LOST.search(facts) and _IN_THEIR_HANDS.search(facts)):
+        return case, ""
+    found = K.custody_clause(case.get("_clauses"))
+    if not found:
+        return case, ""
+    no, sent = found
+    if no in _clause_nos(case.get("clause_no")) + _clause_nos(" ".join(re.findall(r"(?i)clauses?\s+[\d.()a-z]+", ob))) \
+            or K._CUSTODY_RX.search(ob):
+        return case, ""
+    if "obligation" not in (case.get("_from_docs") or []):
+        return case, (f"The goods were lost in the other side's hands, and Clause {no} of the attached agreement "
+                      f"requires them to be kept safe (“{C.strip_end(sent)[:120]}”). The obligation does not mention "
+                      "it. Consider adding it.")
+    duties = C._duties(ob)
+    if not duties:
+        duties = [(False, re.sub(r"(?i)^to\s+", "", C.strip_end(ob)))]
+    own = _clause_nos(case.get("clause_no"))
+    parts = []
+    for neg, d in duties:
+        if not C._DUTY_TAG.search(d):
+            c = C.clause_for(d, case.get("_clauses")) or (own[0] if len(own) == 1 else "")
+            if not c:
+                return case, (f"Clause {no} of the attached agreement requires the goods to be kept safe, and is not "
+                              "cited. Consider adding it to the obligation.")
+            d = f"{d} (Clause {c})"
+        parts.append(("not " if neg else "") + d)
+    m = re.match(r"(?i)^(?:the\s+)?[\w&' ]{2,40}?\s+shall\s+(.+)$", C.strip_end(sent), re.S)
+    if not m:
+        return case, ""
+    duty = C._shall_rest(m.group(1))
+    duty = re.sub(r"(?i)^to\s+", "", duty)
+    nos = sorted(dict.fromkeys([no] + own), key=lambda c: [int(x) for x in re.findall(r"\d+", c)])
+    out = dict(case, obligation="; ".join([f"{duty} (Clause {no})"] + parts), clause_no=", ".join(nos))
+    return out, (f"Clause {no} (safe custody) is pleaded too: the goods were lost in the other side's hands and the "
+                 "attached agreement lays that duty on them. Check the facts support it, or take it out of the "
+                 "obligation.")
+
+
 def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[Block]]:
     case = without_placeholders(case)
+    if kind == "breach":
+        case, cust_ = with_custody(case)
+    else:
+        cust_ = ""
     ro = reg_office(case)
     T.reset(kind)
     head: list[Block] = []
@@ -2161,6 +2508,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         if msg and msg not in collected:
             collected.append(msg)
 
+    if cust_:
+        note(cust_)
     # An agreement's title in title case, with "and", "of", "the" in lower case:
     # a title read with str.title() printed "Carrying And Forwarding".
     an_ = str(case.get("agreement_name") or "").strip()
@@ -2371,17 +2720,19 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             descr, exp_ = [], []
             for c in late_rows:
                 m_ = parse_date(c.get("_memo"))
+                memo_d = fmt_date(c.get("memo")) if c.get("_recd") else fmt_date(m_)
                 descr.append(f"cheque no. {c.get('no') or blank('cheque no.')} dated "
                              f"{fmt_date(c.get('date')) or blank('cheque date')} for "
                              f"{inr(c.get('amt')) if to_float(c.get('amt')) else blank('cheque amount')}, "
-                             f"returned unpaid vide bank memo dated {fmt_date(m_)}")
+                             "returned unpaid" + (f" vide bank memo dated {memo_d}" if memo_d else ""))
                 exp_.append(fmt_date(m_ + _dt.timedelta(days=30)))
             one = len(late_rows) == 1
             n_inv = len(rows(case, "invoices"))
             against = ("against the invoice set out above" if n_inv == 1 else
                        "against the invoices set out above" if n_inv else "to the Company")
             li.append(f"That {_join(descr)}, {'is' if one else 'are'} not the subject of this notice: the period "
-                      "of 30 (THIRTY) days from the bank's memo, within which a notice under Section 138 of the "
+                      "of 30 (THIRTY) days from " + ("receipt of " if all(c.get("_recd") for c in late_rows) else "")
+                      + "the bank's memo, within which a notice under Section 138 of the "
                       "Negotiable Instruments Act, 1881 had to be given, expired on "
                       + _join(list(dict.fromkeys(exp_))) + f". The sum of {inr(lt)} ({to_words(lt)}) covered by "
                       f"{'that cheque' if one else 'those cheques'} nevertheless remains due "
@@ -2448,7 +2799,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         li.append(TP("recovery", "The Company deals in the business",
                      "The Company deals in the business of manufacture and sale of Tyres, Tubes and Flaps "
                      "(hereinafter referred to as the \"Said Materials\")."))
-        rel = case.get("relationship")
+        rel = C.appointment_sentence(case.get("relationship"))
         fit = C.fitted(case, "relationship", rel)
         dirs = [d.get("name", "") for d in rows(case, "directors") if d.get("name")]
         if multi_:
@@ -2900,7 +3251,21 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                      f"Companies Act, 1956, having its Registered Office at {ro}, engaged in the "
                      f"manufacture and sale of Tyres, Tubes and Flaps."))
         li.append(parties_para(case))
-        held, hnote = C.fit_right(right_raw, case, T.para("cnd", "The Company is the proprietor of"))
+        marks_, after_ = C.registered_marks(right_raw)
+        if marks_:
+            # Three registrations run together in one sentence (round six): a
+            # table, one mark to a row, and what follows as its own paragraph.
+            cols_ = [c for c in C.MARK_COLS if any(m_.get(c[0]) for m_ in marks_)]
+            many_ = len(marks_) > 1
+            li.append((f"The Company is the proprietor of, and exclusively entitled to, the following registered trade "
+                       f"mark{'s' if many_ else ''}:",
+                       dict(head=["Sr."] + [c[1] for c in cols_],
+                            rows=[[str(i_)] + [m_.get(c[0]) or "\u2014" for c in cols_]
+                                  for i_, m_ in enumerate(marks_, 1)])))
+            held = ("The said rights are valid, subsisting and enforceable." + (" " + after_ if after_ else ""))
+            hnote = ""
+        else:
+            held, hnote = C.fit_right(right_raw, case, T.para("cnd", "The Company is the proprietor of"))
         note(hnote)
         li.append(held or (T.para("cnd", "The Company is the proprietor of")
                            or "The Company is the proprietor of, and exclusively entitled to, "
@@ -3534,6 +3899,17 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                          + ". The notice treats them as not yet overdue: it asks for them at the final settlement "
                            "of accounts and does not demand them now. Confirm nothing is overdue; if something is, "
                            "give that sum under the dues to demand it.")
+            its_ = C.as_items(wd_src)
+            keep_on_ = [x for x in its_ if _KEEP_PERFORMING.search(x)]
+            if keep_on_ and len(keep_on_) < len(its_) and re.search(
+                    r"(?i)until\s+the\s+Effective\s+Date,\s+the\s+Agreement\s+shall\s+continue",
+                    " ".join(x if isinstance(x, str) else "" for x in li)):
+                # "Until the Effective Date, the Dealer shall continue to perform
+                # its obligations": the paragraph above says it, and it is not
+                # something to do "upon termination" (found on the 24.12 draft).
+                wd_src = "\n".join(x for x in its_ if x not in keep_on_)
+                note("Left out of the wind-down list because the termination paragraph already says it: "
+                     + "; ".join(f"“{C.strip_end(x)}”" for x in keep_on_) + ".")
             wd_effects: list[str] = []
             wlead, wsubs = C.fit_called_upon(wd_src, case, "wind_down", lead + " to",
                                              lead_noun="Upon termination, the following shall apply",
@@ -3559,7 +3935,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                                  else "within the credit period")
                               + " and are not presently overdue. They are payable on their respective due dates "
                                 "and, in any event, at the final settlement of accounts.")
-            for extra_ in (stock_para(case, wd_src, note=note), cap_para(case)):
+            for extra_ in (repurchase_para(case), stock_para(case, wd_src, note=note), cap_para(case)):
                 if extra_:
                     li.extend(extra_) if isinstance(extra_, list) else li.append(extra_)
             owed2 = to_float(case.get("dues"))
@@ -3746,9 +4122,9 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             imp = C.fit_impact(case.get("impact"), case)
             qty, qty_out = fm_rows(case)
             if qty_out:
-                note("Left out of the quantities table as not affected by the event: "
-                     + "; ".join(f"“{r.get('period')}” ({_qn(r.get('pend'))} pending)" for r in qty_out)
-                     + ". The table shows only what the force majeure claims.")
+                note("The quantities table has a Claimed column: "
+                     + "; ".join(f"“{_ROW_MARK.sub('', str(r.get('period')))}” ({_qn(r.get('pend'))} pending)" for r in qty_out)
+                     + " is not claimed, because the affected obligations say it is not prevented.")
             aff_txt = ((aff or "As a direct consequence, the Company is prevented or delayed from "
                         "performing " + blank("affected obligations") + ".")
                        + (" " + imp if imp else " The expected impact and duration is "
@@ -3758,7 +4134,39 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             split_ = (fm_split(case, qty) if not qty_out else
                       dict(other=0, claimed=sum(to_float(r.get("pend")) or 0 for r in qty), where="", said=True))
             stock_n, claimed_n, stock_where = split_["other"], split_["claimed"], split_["where"]
-            if qty:
+            if qty and qty_out:
+                # All the rows of the schedule, with what is claimed against
+                # each: the total pending and the quantity the text claims are
+                # then both on the page and agree (testers' decision, 28.12.2026).
+                out_ids_ = {id(r) for r in qty_out}
+                all_ = [r for r in rows(case, "quantities") if str(r.get("period") or "").strip()]
+                un_ = {str(r.get("period")) + str(r.get("pend")) for r in qty_out}
+                cl_of = [0.0 if (id(r) in out_ids_ or str(r.get("period")) + str(r.get("pend")) in un_)
+                         else (to_float(r.get("pend")) or 0) for r in all_]
+                lead_sent = C.sentences(aff or "")[0] if aff else ""
+                li.append((C.strip_end(lead_sent or "As a direct consequence, the Company is prevented or delayed from "
+                                       "performing its obligations under the Agreement")
+                           + ", in respect of the quantities shown as claimed below:",
+                           dict(head=["Month / period", "Scheduled", "Delivered", "Pending", "Claimed",
+                                      "Delivery window" if any(window(r.get("due")) or re.search(
+                                          r"\s[\u2013-]\s|\bto\b", str(r.get("due") or "")) for r in all_)
+                                      else "Due date"],
+                                rows=[[_ROW_MARK.sub("", str(r.get("period"))),
+                                       _qn(r.get("sched")) or blank("scheduled quantity"),
+                                       _qn(r.get("done")) or "Nil",
+                                       _qn(r.get("pend")) or blank("pending quantity"),
+                                       _qn(c_) if c_ else "Nil",
+                                       fmt_window(r.get("due")) or blank("due date")]
+                                      for r, c_ in zip(all_, cl_of)]
+                                + [["Total"] + [_qn(sum(to_float(r.get(k)) or 0 for r in all_))
+                                                for k in ("sched", "done", "pend")] + [_qn(sum(cl_of)), ""]])))
+                rest = " ".join(C.sentences(aff or "")[1:]).strip()
+                rest = re.sub(r"^Its\b", "The Company's", rest)
+                if imp:
+                    rest = (rest + " " + _restore_est(imp)).strip()
+                if rest:
+                    li.append(rest)
+            elif qty:
                 # The affected deliveries as a table. The lead keeps the WHOLE
                 # affected sentence — cutting it at the first full stop left a
                 # headless fragment ("The Company's obligation under Clause 4.1 …").
@@ -3800,25 +4208,20 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 case.get("mitigation"), case, "mitigation",
                 "The Company is taking the following steps to mitigate the effect of the said event"
                 + (f", as Clause {mit_cl} requires" if mit_cl else ""))
-            if msubs:
-                # "600 tyres of size 295/80 R22.5 can be supplied from Nashik" is
-                # not a step taken: the affected paragraph already says so. An
-                # item whose figures are all in that paragraph, with no date of
-                # its own, is left out of the mitigation list.
-                said_ = str(case.get("affected") or "")
-                def _figs(x):
-                    return {f for f in re.findall(r"\d+(?:[.,/-]\d+)*", x)
-                            if not re.fullmatch(r"(?:19|20)\d\d", f)}
-                said_f = _figs(said_)
-                dropped_ = [x for x in msubs if _figs(x) and _figs(x) <= said_f and not find_dates(x)]
-                if dropped_ and len(dropped_) < len(msubs):
-                    msubs = C.punctuate([re.sub(r"(?:;\s*and|[;.,])\s*$", "", x.strip())
-                                         for x in msubs if x not in dropped_])
-                    note("Left out of the mitigation steps because they only repeat what the affected "
-                         "paragraph says about the quantities not claimed: "
-                         + "; ".join("“" + C.strip_end(re.sub(r"(?:;\s*(?:and|or)|[;,])\s*$", "", x.strip()))
-                                     + "”" for x in dropped_)
-                         + ". Add them back if they record a step actually taken.")
+            if mlead or msubs:
+                steps_ = [re.sub(r"(?:;\s*(?:and|or)|[;.,])\s*$", "", x.strip()) for x in msubs] or (
+                    C.as_items(case.get("mitigation")))
+                steps_, est_, sup_ = mitigation_steps(steps_, case)
+                if est_:
+                    note("Left out of the mitigation steps, as an estimate of the time to restore the plant and not a "
+                         "step taken: " + "; ".join(f"“{C.strip_end(x)}”" for x in est_) + ".")
+                if sup_:
+                    note(f"The supply from another plant is stated as a mitigation step (“{sup_}”).")
+                if steps_ and (est_ or sup_ or msubs):
+                    base_ = ("The Company is taking the following steps to mitigate the effect of the said event"
+                             + (f", as Clause {mit_cl} requires" if mit_cl else ""))
+                    msubs = C.punctuate(steps_) if len(steps_) > 1 else []
+                    mlead = base_ + (":" if msubs else ": " + C.end_stop(C.lower_first(C.verbless_to_sentence(steps_[0]))))
             if msubs:
                 # "surveyor appointed 13.12.2026" -> "a surveyor was appointed
                 # on 13.12.2026" (round five)
@@ -4033,6 +4436,8 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             li[:] = _define_abbrevs(li, " ".join(str(case.get(k) or "") for k in
                                                  ("reason", "price_working", "pre_orders", "_narrative")))
 
+    arb_said = _arbitrate_all(li, case, kind, note)
+
     # ---------------------------------------------------------- assemble ---
     prior = _prior_para(kind, case, note) if kind in ("s138", "recovery", "breach", "termination") else ""
     blocks = list(head)
@@ -4054,7 +4459,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             if dm_ and cl_:
                 # "Clauses 3.1, 9.1, 11.1 and 12.1": every clause the notice
                 # relies on, not "12.1 read with …" three times (round five)
-                all_ = list(dict.fromkeys(dm_ + [x for x in also_cited(case) if x not in dm_] + [cl_]))
+                # clause_no may itself be a list, "9.1, 11.1": taken one by one, or
+                # the line reads "Clauses 9.1, 11.1 and 9.1, 11.1" (round six)
+                all_ = list(dict.fromkeys(dm_ + [x for x in also_cited(case) if x not in dm_]
+                                          + (_clause_nos(cl_) or [cl_])))
                 ref_ += " — Clauses " + ", ".join(all_[:-1]) + " and " + all_[-1]
             elif cl_:
                 ref_ += f" — Clause {_cited(case, cl_) if kind == 'breach' else cl_}"
@@ -4119,7 +4527,25 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
         blocks.append(Block("p", text=_final(t)))
     place_raw = str(case.get("jurisdiction") or "").strip()
     place = court_place(place_raw)
-    if kind == "recovery" and not place:
+    arb_ref_ = (arb_clause(case, " ".join(x if isinstance(x, str) else str(x[0]) for x in li))
+                if kind in ("recovery", "breach", "termination", "generic") else "")
+    if arb_ref_:
+        # Disputes go to arbitration. The courts are named only where the
+        # agreement itself names them, and then subject to the arbitration.
+        jc_a = re.search(_CLAUSE_NO, str(case.get("jurisdiction_clause") or ""))
+        lead_a = "Any dispute arising out of or in connection with this notice shall be referred to arbitration in terms of "
+        if place and jc_a:
+            excl_a = "exclusive " if re.search(r"(?i)\b(?:exclusive|sole)\b", str(case.get("jurisdiction_clause"))) else ""
+            own_a = "" if jc_a.group(0) == (re.search(_CLAUSE_NO, arb_ref_) or [""])[0] else f" (Clause {jc_a.group(0)})"
+            blocks.append(Block("p", text=_final(
+                lead_a + f"{arb_ref_} and, subject thereto, to the {excl_a}jurisdiction of the courts at {place}{own_a}.")))
+        elif not arb_said:
+            blocks.append(Block("p", text=_final(lead_a + arb_ref_ + ".")))
+        if place and not jc_a:
+            note(f"No paragraph on the courts at {place} is printed: the agreement sends disputes to arbitration and "
+                 "names no courts, so the two would contradict each other.")
+        place = ""
+    elif kind == "recovery" and not place:
         # The recovery reference file: "default to CEAT's registered office unless
         # the user specifies otherwise".
         place = reg_city(ro)
@@ -4129,6 +4555,16 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
     # The contract notices carry it too when a place is given: the agreement's
     # own jurisdiction clause is what the testers expected to see.
     tmf = tm_facts(case) if kind == "cnd" else {}
+    if (kind == "cnd" and tmf.get("tm") and place and place.lower() != str(reg_city(ro)).lower()
+            and ("jurisdiction" in (case.get("_from_docs") or [])
+                 or re.search(r"(?i)\b" + re.escape(place) + r"\b",
+                              " ".join(str(case.get(k) or "") for k in ("noticee_address", "firm_address"))))):
+        # The noticee's own city, read from the papers, displaced CEAT's
+        # approved Section 134(2) paragraph (round six: the courts at Ludhiana).
+        note(f"The place of jurisdiction given is {place}, where the noticee is. CEAT's approved cease-and-desist "
+             f"notice founds jurisdiction at {reg_city(ro)}, where the Company carries on business (Section 134(2) of "
+             "the Trade Marks Act, 1999), so that is what is printed.")
+        place = reg_city(ro)
     if kind == "cnd" and tmf.get("tm") and not place:
         # The approved cease-and-desist notice founds jurisdiction where CEAT
         # actually and voluntarily carries on business (Section 134(2)).

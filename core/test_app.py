@@ -450,3 +450,34 @@ def test_fit_takes_the_keyword_this_streamlit_keeps(params, want):
 def test_no_screen_passes_the_removed_width_keyword_itself():
     src = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
     assert "use_container_width" not in src
+
+
+def test_a_missed_fact_is_added_to_a_docs_answer_once_and_never_to_a_typed_one(monkeypatch):
+    """Round six: an earlier reading left a surveyor's finding out. Reading the
+    papers again adds it where the person can see it; taken out, it stays out."""
+    import json
+    from core import compose as C, fixtures_round6 as R6
+    said = "No fire detection or suppression system was installed at the godown."
+    monkeypatch.setattr(A, "llm_ready", lambda: True)
+    monkeypatch.setattr(A, "_analyse", lambda *a: A.Found(used_model=True))
+    monkeypatch.setattr(C, "_default_chat", lambda m: json.dumps({"facts": {"1": said}}))
+    before = R6.breach["breach_facts"]
+
+    def run(**kw):
+        at = load(start("breach"), "breach", dict(R6.breach, **kw))
+        at = attach(at, "breach", "survey.txt", said)
+        button(at, "go_breach").click().run()
+        assert not errors(at)
+        return at
+
+    at = run()
+    case = at.session_state["case"]["breach"]
+    assert case["breach_facts"].startswith(before[:60]) and case["breach_facts"].endswith(said)
+    assert at.session_state["drafted"]["breach"] is True
+    case["breach_facts"] = before                       # the person takes it out again
+    at.session_state["_reset_widgets"] = "breach"
+    at.run()
+    button(at, "go_breach").click().run()
+    assert at.session_state["case"]["breach"]["breach_facts"] == before
+    typed = run(_from_docs=[])
+    assert typed.session_state["case"]["breach"]["breach_facts"] == before

@@ -366,8 +366,10 @@ NEW_S138 = {
     "_raw_addr": "M/s Sai Krishna Tyre Traders, a partnership firm, partners Mr. Venkat Rao and Mrs. Lakshmi "
                  "Rao, 5-2-110 Ranigunj, Secunderabad – 500003",
     "background": "They have been a CEAT dealer in Secunderabad since 2019, buying on 45-day credit.",
-    "cheques": [{"no": "118822", "date": "2026-07-10", "amt": "150000", "bank": "State Bank of India, Ranigunj"},
-                {"no": "118823", "date": "2026-07-20", "amt": "125000", "bank": "State Bank of India, Ranigunj"}],
+    "cheques": [{"no": "118822", "date": "2026-07-10", "amt": "150000", "bank": "State Bank of India, Ranigunj",
+                 "memo_recd": "29.07.2026"},
+                {"no": "118823", "date": "2026-07-20", "amt": "125000", "bank": "State Bank of India, Ranigunj",
+                 "memo_recd": "29.07.2026"}],
     "_raw_bounce": "Both cheques were presented on 25.07.2026 and returned on 28.07.2026 with bank memo of the "
                    "same date, reason 'Payment stopped by drawer'.",
     "_raw_inv": "INV/HYD/2026/771 dated 02.06.2026 for Rs. 3,10,000",
@@ -1115,7 +1117,7 @@ def test_signature_drops_internal_remarks():
 # Vindhya, Tapti, Malabar), cut down to the point each one tested.
 def _chq(no, amt, memo, pres=""):
     return dict(no=no, date=memo, amt=amt, bank="Axis Bank, Guwahati", pres=pres, dis=memo,
-                reason="Funds Insufficient", memo=memo)
+                reason="Funds Insufficient", memo=memo, memo_recd=memo)
 
 
 def _s138(**kw):
@@ -1134,7 +1136,7 @@ def test_a_time_barred_cheque_is_left_out_not_the_whole_notice():
     assert "INR 6,85,000/-" in t
     # Round two: left out in silence. Now said, with the reason and the right reserved.
     assert "cheque no. 772110 dated" in t and "is not the subject of this notice" in t
-    assert "returned unpaid vide bank memo dated 25.08.2026" in t and "expired on 24.09.2026" in t
+    assert "returned unpaid vide bank memo dated 25.08.2026" in t and "from receipt of the bank's memo" in t and "expired on 24.09.2026" in t
     assert "reserves its right to recover it, together with interest, by civil proceedings" in t
     assert "The sum of INR 3,00,000/- covered by cheque no. 772110" in t
     assert "772110 |" not in t                     # not in the cheque table
@@ -1151,7 +1153,8 @@ def test_cheque_notice_says_it_is_in_time_and_gives_each_presentation_date():
               cheques=[_chq("772104", "350000", "2026-11-24", "2026-11-18"),
                        _chq("772118", "275000", "2026-11-28", "2026-11-24")])
     t = text("s138", c)
-    assert "issued within 30 (thirty) days of receipt of that information" in t
+    assert "were received by the Company on 24.11.2026 and 28.11.2026 respectively" in t
+    assert "issued within 30 (thirty) days of such receipt" in t
     assert "Cheque No. | Presented on | Returned unpaid on" in t and "772104 | 18.11.2026" in t
     assert "Total |  | 6,25,000 |" in t
 
@@ -2248,18 +2251,20 @@ def test_fm_event_order_and_estimate():
     assert "Each is an event beyond the Company's reasonable control within the meaning of Clause 14.1." in t
     assert "you may, by 7 (seven) days' written notice, cancel" in t and "the Buyer" not in t
     assert "On the Company's present estimate stated in paragraph 6, the event is not expected" in t
-    assert "(a) an insurer surveyor was appointed on 13.12.2026; and\n   (b) salvage" in t
+    assert "(a) an insurer surveyor was appointed on 13.12.2026;\n   (b) salvage" in t
+    assert "(c) the supply of 600 tyres of size 295/80 R22.5 from Nashik." in t
     assert "Nashik because the mould" not in t
-    assert "only repeat what the affected paragraph says" in _r4_notes("fm")
+    assert "The supply from another plant is stated as a mitigation step" in _r4_notes("fm")
 
 
 # ---- C: cease and desist ------------------------------------------------------
 def test_cnd_rights_acts_and_reliefs():
     t = _r4_text("cnd")
-    assert ("The Company is the proprietor of, and exclusively entitled to, the following registered trade marks: "
-            "CEAT (word), Reg. No. 302411") in t
-    assert "4. Copyright subsists in the said content as original literary and artistic works." in t
-    assert ("5. You are not an authorised dealer of the Company. The Company has not appointed, licensed or "
+    assert ("The Company is the proprietor of, and exclusively entitled to, the following registered trade marks:\n"
+            "   Sr. | Trade mark | Registration No. | Class |") in t
+    assert "1 | CEAT (word) | 302411 | 12 |" in t
+    assert "5. Copyright subsists in the said content as original literary and artistic works." in t
+    assert ("6. You are not an authorised dealer of the Company. The Company has not appointed, licensed or "
             "authorised you in any capacity, nor authorised you to use the said rights in any manner.") in t
     assert "The Company has learnt as follows. At M/s Trident Tyre Mart" in t
     assert "At the same premises on the same date, a rear room" in t
@@ -2331,9 +2336,11 @@ def test_s138_dealer_paragraph_and_memo_receipt():
             "receipt") in t
     chq = copy.deepcopy(R4.s138["cheques"])
     chq[0].pop("memo_recd")
-    assert "Memo received on" in _r4_flags("s138", "warn", cheques=chq)
+    # held, not warned (testers' decisions, 28.12.2026)
+    r = validate("s138", dict(copy.deepcopy(R4.s138), cheques=copy.deepcopy(chq)))
+    assert not r.ok and any("Memo received on" in b for b in r.blockers)
     chq[0]["memo_recd"] = "2026-11-01"
-    assert "received on 01.11.2026, 45 days before this notice" in _r4_flags("s138", "crit", cheques=chq)
+    assert "memo received on 01.11.2026, 45 days before the notice date" in _r4_flags("s138", "crit", cheques=chq)
 
 
 def test_s138_cheque_table_has_the_memo_received_column():
@@ -2373,8 +2380,9 @@ def test_an_arbitration_clause_in_the_agreement_is_flagged():
                                "Agreement shall be referred to arbitration by a sole arbitrator. The seat of "
                                "arbitration shall be Chennai.\n22.1 Governing law.")
     assert K.dispute_clause([doc]) == ("21.1", "Chennai")
+    # invoked, not left to a warning (testers' decision, 28.12.2026)
     f = _r4_flags("recovery", "warn", dispute_clause="21.1", arbitration_seat="Chennai")
-    assert "refers disputes to arbitration (Clause 21.1, seated at Chennai)" in f
+    assert "refer the dispute to arbitration under Clause 21.1" in f
 
 
 # ---- C: consumer reply ----------------------------------------------------------------
@@ -2556,12 +2564,12 @@ def test_fm_event_verb_follows_a_short_head_noun():
     assert "flooded occurred" not in C._occurred("the plant was flooded at night by the river")
 
 
-def test_a_dropped_mitigation_step_is_quoted_without_its_list_joiner():
-    # Hosted e2e, 22.12.2026: the note quoted "… in October 2026; and".
+def test_a_supply_step_stops_at_the_plant_without_its_list_joiner():
+    # Hosted e2e, 22.12.2026: the note quoted "… in October 2026; and". The
+    # supply is a step now (28.12.2026), without the reason for it.
     from core import fixtures_round4 as F4
     notes = _r4_notes("fm", mitigation=F4.fm["mitigation"].replace("October 2026; the", "October 2026; and the"))
-    assert "Left out of the mitigation steps" in notes
-    assert "; and”" not in notes and "in October 2026”" in notes
+    assert "“the supply of 600 tyres of size 295/80 R22.5 from Nashik”" in notes and "; and”" not in notes
 
 
 @pytest.mark.parametrize("reason", [
@@ -2892,8 +2900,9 @@ def test_price_reason_and_open_orders():
 def test_fm_table_claims_only_the_affected_rows():
     t = _r5_text("fm")
     assert "December 2026 - 11R22.5 16PR, Ambernath | 900 | 0 | 900 |" in t
-    assert "Nashik" not in t.split("in respect of the following quantities:")[1].split("\n\n")[0]
-    assert "Left out of the quantities table as not affected by the event" in _r5_notes("fm")
+    # every row stays, and the Claimed column says which are claimed (28.12.2026)
+    assert "in respect of the quantities shown as claimed below:" in t
+    assert "Nashik | 520 | 0 | 520 | Nil |" in t and "Total | 2,400 | 0 | 2,400 | 900 |" in t
     # totals are grouped
     t2 = _r5_text("fm", quantities=[dict(period="December 2026", sched="2400", done="0", pend="2400",
                                          due="24.12.2026"),
@@ -2908,8 +2917,8 @@ def test_fm_table_claims_only_the_affected_rows():
 
 def test_fm_fragments_are_sentences_and_ref_cites_the_notice_sub_clause():
     t = _r5_text("fm")
-    assert "(a) a surveyor was appointed on 13.12.2026; and\n   (b) salvage and de-watering are being carried out " \
-           "under survey." in t
+    assert "(a) a surveyor was appointed on 13.12.2026;\n   (b) salvage and de-watering are being carried out " \
+           "under survey; and\n   (c) the supply of 600 tyres" in t
     assert "02.01.2027. This estimate is subject to the Collector's order being lifted." in t
     assert "this notice is given on 16.12.2026, four days later." in t
     assert "Ref: Supply Agreement dated 01.04.2025 \u2014 Clause 14.2." in t
@@ -2932,9 +2941,9 @@ def test_s138_dealer_label_and_memo_dates_are_sentences():
     t = _r5_text("s138")
     assert ("3. That Noticee No. 1 has at all material times been a dealer of the Company at Guwahati, under Dealer "
             "Code CEAT/E/GHY/0318, on credit terms of 30 (thirty) days from the date of invoice.") in t
-    assert ("That the bank's return memos in respect of the said cheques, dated 20.11.2026 and 30.11.2026 "
-            "respectively, were received by the Company on or after those dates, and this notice is issued within "
-            "30 (thirty) days of receipt of that information") in t
+    assert ("That the bank's return memos in respect of the said cheques were received by the Company on [\u25cf date the "
+            "bank's return memo was received], and this notice is issued within 30 (thirty) days of such receipt") in t
+    assert "on or after those dates" not in t
     # with the dates of receipt given, those are stated instead
     assert "received by the Company on 21.11.2026 and 01.12.2026 respectively" in _r4_text("s138")
 
@@ -3097,10 +3106,10 @@ def test_recheck_goods_paragraph_note_dash_and_title_clause():
 
 def test_recheck_memo_dates_follow_the_cheques():
     case = dict(notice_date="2026-12-16")
-    t = D.in_time_line(case, [dict(memo="2026-12-05"), dict(memo="2026-11-30")])
-    assert "dated 05.12.2026 and 30.11.2026 respectively" in t
-    t = D.in_time_line(case, [dict(memo="2026-12-05"), dict(memo="2026-12-05"), dict(memo="2026-11-30")])
-    assert "dated 30.11.2026 and 05.12.2026, were" in t and "respectively" not in t
+    t = D.in_time_line(case, [dict(memo_recd="2026-12-05")] * 2 + [dict(memo_recd="2026-11-30")])
+    assert "on 30.11.2026 and 05.12.2026, and" in t and "respectively" not in t
+    # the memo's own date never stands in for its receipt
+    assert "[\u25cf" in D.in_time_line(case, [dict(memo="2026-12-05"), dict(memo="2026-11-30")])
     t = D.in_time_line(case, [dict(memo_recd="2026-12-06"), dict(memo_recd="2026-12-01")])
     assert "on 06.12.2026 and 01.12.2026 respectively" in t
 
@@ -3239,3 +3248,143 @@ def test_edge_a_company_with_no_director_named_is_not_a_proprietor():
     t = D.to_text("recovery", c)
     assert "sole proprietor" not in t and "[●" not in t and "jointly and severally" not in t
     assert "are a company registered in India engaged in the business" in t and "Noticee No." not in t
+
+
+# ============================================================ round six ===
+# "CEAT Console Open Item Decisions" (28.12.2026): the testers' 24.12.2026
+# drafts, and the same facts in other words.
+from core import fixtures_round6 as R6                       # noqa: E402
+
+
+def _r6(name, **kw):
+    kind, c = R6.CASES[name]
+    return kind, dict(copy.deepcopy(c), **copy.deepcopy(kw))
+
+
+def _r6_text(name, **kw):
+    return text(*_r6(name, **kw)).replace("\u201c", '"').replace("\u201d", '"')
+
+
+@pytest.mark.parametrize("name,must,never", [
+    ("breach", ["Clauses 3.1, 9.1 and 11.1.", "Under Clause 3.1 of the Agreement, you were required to hold the goods in safe "
+                "custody", "INR 5,00,00,000/-", "you are liable for the whole of the loss", "referred to arbitration in terms of "
+                "Clause 16.1 of the Agreement and, subject thereto, to the jurisdiction of the courts at Mumbai"],
+     ["internal email", "shall NOT", "CEAT's", "4120000"]),
+    ("cnd", ["2 | CEAT device / logo | 302412 | 12 |", "courts at Mumbai, the Company actually and voluntarily carrying on "
+             "business"], ["Ludhiana have", "courts at Ludhiana"]),
+    ("fm", ["| Pending | Claimed |", "Total | 2,400 | 0 | 2,400 | 900 |", "(c) the supply of 600 tyres of 295/80 R22.5 from Nashik.",
+            "Order No. DC/TNE/DM/2026/1194 dated 13.12.2026"], ["electrical inspection", "Order No.\n", "and District Collector"]),
+    ("termination", ["reserves its option under Clause 17.1(b) to repurchase the unsold stock at invoice price less 5%"],
+     ["the property of the Company", "you shall continue to perform its"]),
+    ("recovery", ["shall refer the dispute to arbitration in terms of Clause 20.1 of the Agreement", "Under the Dealership Agreement "
+                  "executed at Coimbatore on 01.07.2019 (\"the Agreement\"), the Company appointed you"],
+     ["legal proceedings", "Dealership under the Dealership", "courts at"]),
+    ("recovery_offer", ["shall refer the dispute to arbitration in terms of Clause 20.1", "within 4 (four) days"],
+     ["legal proceedings", "courts at"]),
+    ("consumer", ["INR 1,65,000/-", "ur records"], ["CEAT records", "165000"]),
+    ("s138", ["[\u25cf date the bank's return memo was received]", "That Noticee No. 1 has at all material times been a dealer"],
+     ["on or after those dates"]),
+])
+def test_round_six_tester_decisions(name, must, never):
+    t = _r6_text(name)
+    assert not [m for m in must if m not in t], f"{name}: lost"
+    assert not [m for m in never if m in t], f"{name}: still prints"
+
+
+@pytest.mark.parametrize("i", range(len(R6.VARIANTS)))
+def test_round_six_in_other_words(i):
+    name, kw, must, never = R6.VARIANTS[i]
+    t = _r6_text(name, **kw).replace('"', "")
+    assert not [m for m in must if m not in t], (name, t)
+    assert not [m for m in never if m in t], (name, t)
+
+
+def _recd(*dates):
+    return [dict(c, memo_recd=d) for c, d in zip(copy.deepcopy(R4.s138["cheques"]), dates)]
+
+
+def test_round_six_cheque_notice_is_held_until_the_memo_receipt_date_is_given():
+    r = validate(*_r6("s138"))
+    assert not r.ok and any("772118, 772131" in b and "Memo received on" in b for b in r.blockers)
+    assert validate(*_r6("s138", cheques=_recd("about 22.11.2026", "01.12.2026"))).ok
+    r = validate(*_r6("s138", cheques=_recd("22.11.2026", "")))
+    assert not r.ok and any("772131" in b and "772118" not in b for b in r.blockers)
+    # words are not a date; nor is one before the memo or after the notice
+    assert not validate(*_r6("s138", cheques=_recd("last week", "01.12.2026"))).ok
+    assert any("before its own date" in b for b in validate(*_r6("s138", cheques=_recd("18.11.2026", "01.12.2026"))).blockers)
+    assert any("after the date of this notice" in b
+               for b in validate(*_r6("s138", cheques=_recd("22.11.2026", "20.12.2026"))).blockers)
+
+
+def test_round_six_the_thirty_days_run_from_receipt():
+    # the memos are more than 30 days old, their receipt is not: in time
+    kind, c = _r6("s138", notice_date="2026-12-31", cheques=_recd("05.12.2026", "06.12.2026"))
+    r = validate(kind, c)
+    assert r.ok, r.blockers
+    assert "05.12.2026 and 06.12.2026 respectively" in text(kind, c) and "not the subject of this notice" not in text(kind, c)
+    # both received too long ago: held
+    assert not validate(*_r6("s138", notice_date="2027-01-20", cheques=_recd("05.12.2026", "06.12.2026"))).ok
+
+
+def test_round_six_typed_receipt_dates_keep_their_about():
+    from core import freetext as FT
+    base = "Cheque no. 772118 dated 12.11.2026 for Rs. 2,75,000 drawn on Axis Bank returned unpaid on 20.11.2026; "
+    for said, want in (("memo received on or about 22.11.2026.", "about 2026-11-22"),
+                       ("memo was received by us about 22.11.2026.", "about 2026-11-22"),
+                       ("CEAT received the bank's return memo on 22.11.2026.", "2026-11-22")):
+        assert FT._cheques(base + said)[0]["memo_recd"] == want, said
+
+
+_SURVEY = _Doc("SURVEY REPORT\n1. The fire began at the electrical distribution board.\n"
+               "2. No fire detection or suppression system was installed\nat the godown.\n"
+               "3. Tyres were stacked directly against the wall carrying the distribution board.\n"
+               "4. The Khurda premises were never notified to CEAT.\n3.1 The Transporter shall notify every godown.")
+_LOG = _Doc("MITIGATION LOG\nApplication made on 14.12.2026 to the Tahsildar, Dombivli for a movement pass in terms of the order.\n"
+            "Available stock is to be allocated on priority to the MCW December schedule.")
+
+
+def _say(**facts):
+    import json as _j
+    return lambda messages: _j.dumps({"facts": {k[1:]: v for k, v in facts.items()}})
+
+
+def test_round_six_facts_the_reading_left_out_are_added_once_and_checked(monkeypatch):
+    f = A._complete("breach", {}, [_SURVEY], A.Found(values={"breach_facts": "The policy expired on 31.10.2026."}), chat=_say(
+        _1="No fire detection or suppression system was installed at the godown.",
+        _2="The tyres were stacked directly against the wall carrying the distribution board.",
+        _3="The Khurda premises were not notified to the Company on 01.01.2026."))
+    got = f.values["breach_facts"]
+    assert "No fire detection" in got and "stacked directly against the wall" in got
+    assert "01.01.2026" not in got                           # a date the papers do not give is refused
+    assert any("premises were never notified" in n and "Consider adding" in n for n in f.notes)
+    # once: not again when the person has taken it out
+    done = f.values["_completed"]["breach_facts"]["done"]
+    again = A._left_out("breach", got, [_SURVEY])
+    assert [m[0] for m in again] == ["premises used without notice to the Company"] and len(done) == 2
+    f2 = A._complete("breach", {"breach_facts": "The policy expired.", "_from_docs": ["breach_facts"],
+                                "_completed": done + ["breach_facts: premises used without notice to the Company"]},
+                     [_SURVEY], A.Found(), chat=_say(_1="x"))
+    assert "breach_facts" not in f2.values and not f2.notes
+
+
+def test_round_six_missed_mitigation_steps_and_a_typed_answer_left_alone():
+    chat = _say(_1="The Company applied on 14.12.2026 to the Tahsildar, Dombivli for a movement pass in terms of the order.",
+                _2="Available stock is to be allocated on priority to the MCW December schedule.")
+    f = A._complete("fm", {}, [_LOG], A.Found(values={"mitigation": "A surveyor was appointed on 13.12.2026."}), chat=chat)
+    t = _r6_text("fm", mitigation=f.values["mitigation"])
+    assert "(b) the Company applied on 14.12.2026 to the Tahsildar, Dombivli for a movement pass" in t
+    assert "allocated on priority" in t
+    typed = A._complete("fm", {"mitigation": "Surveyor appointed."}, [_LOG], A.Found(), chat=chat)
+    assert "mitigation" not in typed.values and sum("Consider adding" in n for n in typed.notes) == 2
+    # with no model the papers' sentence is shown, not lost and not pasted in
+    bare = A._complete("fm", {}, [_LOG], A.Found(values={"mitigation": "A surveyor was appointed."}),
+                       chat=lambda m: "not json")
+    assert bare.values["mitigation"] == "A surveyor was appointed." and any("movement pass" in n for n in bare.notes)
+
+
+def test_round_six_custody_clause_is_a_note_over_a_typed_obligation():
+    kind, c = _r6("breach", _from_docs=[])
+    notes = []
+    D.build(kind, c, notes)
+    assert "Clause 3.1 of the Agreement" not in text(kind, c)
+    assert any("Clause 3.1" in n and "Consider adding" in n for n in notes)

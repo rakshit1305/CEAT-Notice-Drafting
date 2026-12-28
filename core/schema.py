@@ -371,7 +371,8 @@ QUESTIONS: dict[str, list[Q]] = {
           ph="e.g. Appointed as an authorised dealer in 2022 for supply of tyres in the Jaipur territory."),
         Q("chq", "What are the cheque particulars? Number, date, amount, the bank it was drawn on, and — "
                  "where several cheques bounced on different days — the return date, reason and memo date "
-                 "for each.",
+                 "for each. For every cheque, give the date CEAT received the bank's return memo "
+                 "(“Memo received on”): the notice is held until it is given.",
           ["cheques"], kind="table", table="cheques", attach=True,
           ph="e.g. Cheque 004512 dated 12.06.2026 for INR 7,50,400 drawn on HDFC Bank Ltd., Sector 14, Gurugram"),
         Q("bounce", "If every cheque bounced the same way, say it once here instead: date presented, "
@@ -823,36 +824,38 @@ def drop_late_cheques(case: dict) -> tuple[dict, list[str]]:
     notice date can no longer be demanded under proviso (b). When another
     cheque in the same notice is still in time, leave the late one out and
     draft on the rest — holding up good cheques for one dead one helps nobody.
-    Only a memo date recorded on the cheque's own row counts: a return date
-    standing in for it would overstate the gap.
+    The date the memo was received is what proviso (b) runs from, so it is
+    used where the row gives it; otherwise the memo's own date. A return date
+    standing in for either would overstate the gap.
 
     Returns the case with the late cheques removed (and the demand reduced by
     their amounts) and a line for each cheque left out."""
-    from .words import fmt_date, parse_date
+    from .words import fmt_date, loose_date, parse_date
     chq = rows(case, "cheques")
     nd = parse_date(case.get("notice_date"))
     if len(chq) < 2 or not nd:
         return case, []
     keep, gone = [], []
     for c in chq:
-        m = parse_date(str(c.get("memo") or "").strip())
-        (gone if m and (nd - m).days > 30 else keep).append((c, m))
+        recd = loose_date(c.get("memo_recd"))[0]
+        m = recd or parse_date(str(c.get("memo") or "").strip())
+        (gone if m and (nd - m).days > 30 else keep).append((c, m, bool(recd)))
     if not gone or not keep:
         return case, []
     out = dict(case)
-    out["cheques"] = [c for c, _ in keep]
-    cut = sum(to_float(c.get("amt")) or 0 for c, _ in gone)
+    out["cheques"] = [c for c, *_ in keep]
+    cut = sum(to_float(c.get("amt")) or 0 for c, *_ in gone)
     amt = to_float(case.get("amount"))
     if amt is not None and amt - cut > 0:
         out["amount"] = f"{amt - cut:.2f}".rstrip("0").rstrip(".")
     elif amt is None or amt - cut <= 0:
-        tot = sum(to_float(c.get("amt")) or 0 for c, _ in keep)
+        tot = sum(to_float(c.get("amt")) or 0 for c, *_ in keep)
         if tot:
             out["amount"] = f"{tot:.2f}".rstrip("0").rstrip(".")
-    out["_late_cheques"] = [str(c.get("no") or "").strip() for c, _ in gone]
-    out["_late_rows"] = [dict(c, _memo=m.isoformat()) for c, m in gone]
-    lines = [f"cheque {str(c.get('no') or '').strip() or '(no number)'} — bank memo dated {fmt_date(m)}, "
-             f"{(nd - m).days} days before the notice date" for c, m in gone]
+    out["_late_cheques"] = [str(c.get("no") or "").strip() for c, *_ in gone]
+    out["_late_rows"] = [dict(c, _memo=m.isoformat(), _recd=r) for c, m, r in gone]
+    lines = [f"cheque {str(c.get('no') or '').strip() or '(no number)'} — bank memo {'received on' if r else 'dated'} "
+             f"{fmt_date(m)}, {(nd - m).days} days before the notice date" for c, m, r in gone]
     return out, lines
 
 

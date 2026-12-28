@@ -16,7 +16,7 @@ from . import schema as SCHEMA
 from . import skill_loader as SK
 from .config import MAX_DOC_CHARS, MAX_SHEET_ROWS
 from .schema import CRITICAL, POSTAL_MODES, TABLE_COLS, effective, is_filled, label, part_paid, placeholders, rows
-from .words import (find_dates as parse_dates_raw, fmt_amount, fmt_date, parse_date, to_float,
+from .words import (find_dates as parse_dates_raw, fmt_amount, fmt_date, loose_date, parse_date, to_float,
                     to_words, words_key)
 
 
@@ -332,16 +332,23 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         # The 30 days of proviso (b) run from when the Company received the
         # bank's information, not from the memo's own date.
         nd_r = parse_date(case.get("notice_date"))
-        if chq and not all(str(c.get("memo_recd") or "").strip() for c in chq):
-            add_flag("warn", "The date the bank's return memo was received is not given for every cheque. "
-                             "Add it under “Memo received on” so the notice can state that it is issued within "
-                             "30 days of receiving it.")
+        unrecd = [str(c.get("no") or "").strip() or f"no. {i} in the table" for i, c in enumerate(chq, 1)
+                  if not loose_date(c.get("memo_recd"))[0]]
+        if unrecd:
+            # Held, not warned: the notice states the date (decisions of 28.12.2026).
+            r.blockers.append("The date CEAT received the bank's return memo is not given for cheque "
+                              + ", ".join(unrecd) + ". The 30 days under proviso (b) to Section 138 run from that "
+                              "date and the notice states it. Enter it under “Memo received on” (“about "
+                              "22.11.2026” is accepted, and prints as “on or about”).")
         for c in chq:
-            mr = parse_date(str(c.get("memo_recd") or "").strip())
-            if mr and nd_r and (nd_r - mr).days > 30:
-                add_flag("crit", f"Cheque {str(c.get('no') or '').strip()}: the return memo was received on "
-                                 f"{fmt_date(mr)}, {(nd_r - mr).days} days before this notice. Proviso (b) to "
-                                 "Section 138 allows 30.")
+            mr = loose_date(c.get("memo_recd"))[0]
+            md = parse_date(str(c.get("memo") or "").strip() or case.get("memo_date"))
+            if mr and md and mr < md:
+                r.blockers.append(f"Cheque {str(c.get('no') or '').strip()}: the return memo is said to have been "
+                                  f"received on {fmt_date(mr)}, before its own date ({fmt_date(md)}). Check the dates.")
+            if mr and nd_r and (nd_r - mr).days < 0:
+                r.blockers.append(f"Cheque {str(c.get('no') or '').strip()}: the return memo is said to have been "
+                                  f"received on {fmt_date(mr)}, after the date of this notice. Check the dates.")
         # Without this the draft silently falls through to the proprietorship
         # wording, which misdescribes a company and drops the Section 141 case
         # against its directors.
@@ -394,7 +401,7 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
         memos = []          # (label, date, exact) — exact=False means the return
         for i, c in enumerate(chq, 1):          # date stood in for a missing memo date
             lbl = str(c.get("no") or f"cheque {i}")
-            d = parse_date(str(c.get("memo") or "").strip() or case.get("memo_date"))
+            d = loose_date(c.get("memo_recd"))[0] or parse_date(str(c.get("memo") or "").strip() or case.get("memo_date"))
             if d:
                 memos.append((lbl, d, True))
                 continue
@@ -430,7 +437,8 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
                               "date is operative wording, not a formality — it will not be "
                               "defaulted to today.")
         basis = ("the return dates — no bank memo date is recorded, so the return date has been used"
-                 if approx else "the bank memo dates")
+                 if approx else "the bank memo dates" if unrecd or not chq else
+                 "the dates the bank's memos were received")
         late, window = [], []
         for n, d, _e in memos:
             window.append(f"{n or 'the cheque'}: {fmt_date(d)} → {fmt_date(d + timedelta(days=30))}")
@@ -941,6 +949,10 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
                                  "this one carries neither. Use it unless there is a reason not to.")
                 break
 
+    typed_ = case
+    if kind == "breach":
+        # the notice pleads the safe-custody clause the papers give (with_custody)
+        case, _cust = DRAFT.with_custody(case)
     if kind in ("breach", "termination"):
         # clauses named in the facts but not in the citation, and the reverse.
         # The consequences are left out: they name the remedy clauses (terminate
@@ -977,6 +989,8 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
             add_flag("warn", f"Clause(s) {', '.join(unexplained)} are cited as breached but not explained "
                              "anywhere in the notice. Say what each requires, or drop it from the citation.")
 
+    case = typed_
+
     # ---- 4a. arbitration ----------------------------------------------------
     # Read from the agreement (clauses.dispute_clause): a notice that threatens
     # the courts when the agreement sends disputes to arbitration invites an
@@ -984,10 +998,16 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
     dcl = str(case.get("dispute_clause") or "").strip()
     if dcl and kind in ("recovery", "breach", "termination", "generic"):
         seat = str(case.get("arbitration_seat") or "").strip()
-        add_flag("warn", "The agreement refers disputes to arbitration ("
-                 + (f"Clause {dcl}" if dcl[0].isdigit() else "an arbitration clause")
-                 + (f", seated at {seat}" if seat else "") + "). Check whether this notice should invoke it "
-                 "rather than threaten proceedings in the courts.")
+        where_ = ((f"Clause {dcl}" if dcl[0].isdigit() else "an arbitration clause")
+                  + (f", seated at {seat}" if seat else ""))
+        if any(re.search(r"(?i)\barbitrat", n) for n in draft_notes):
+            pass                                  # the draft's own note says it
+        elif re.search(r"(?i)\barbitrat", draft_text or ""):
+            add_flag("info", f"The agreement refers disputes to arbitration ({where_}), so the notice refers the "
+                             "dispute to arbitration and does not threaten proceedings in the courts.")
+        else:
+            add_flag("warn", f"The agreement refers disputes to arbitration ({where_}), but the notice does not say "
+                             "so. Check it before issue.")
 
     # ---- 4b. early payment discount --------------------------------------
     # The discount is a without-prejudice settlement offer sitting next to a

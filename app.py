@@ -1390,6 +1390,18 @@ def read_into_case(kind: str) -> dict:
             # each time, never typed, so always the latest reading.
             case["_clauses"] = v
             continue
+        if k == "_completed":
+            # Facts in the papers that an earlier reading left out: added to an
+            # answer the papers supplied, once, and never over a typed one.
+            for f_, got_ in v.items():
+                now_ = str(case.get(f_) or "").strip()
+                if now_ and now_ == got_["before"]:
+                    case[f_] = got_["text"]
+                    applied.append(f_)
+                    evidence[f_] = found.evidence.get(f_, "")
+                if not now_ or now_ in (got_["before"], got_["text"].strip()):
+                    case["_completed"] = sorted(set(case.get("_completed") or []) | set(got_["done"]))
+            continue
         if k not in LABELS and k not in TABLE_COLS:
             continue
         soft = k in (case.get("_defaults") or [])

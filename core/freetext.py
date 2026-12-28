@@ -601,9 +601,12 @@ def _cheques(t: str) -> list[dict]:
         row["memo"] = _d(m.group(1)) if m else ""
         # when the Company actually received the memo: the 30 days run from it
         m = re.search(r"(?:memo|intimation|information)\s+(?:was\s+)?received\s+(?:by\s+(?:the\s+Company|us|CEAT)\s+)?"
-                      r"(?:on\s+)?(" + DATE_RX + r")|received\s+the\s+(?:bank(?:'s)?\s+)?(?:return\s+)?memo\s+on\s+("
-                      + DATE_RX + r")", ch, re.I)
-        row["memo_recd"] = _d(m.group(1) or m.group(2)) if m else ""
+                      r"(?P<a>on\s+or\s+(?:about|around)\s+|about\s+|around\s+|on\s+)?(?P<d>" + DATE_RX + r")", ch, re.I) \
+            or re.search(r"received\s+(?:the|its|their)\s+(?:bank(?:'s)?\s+)?(?:return\s+)?(?:memo|intimation)\s+"
+                         r"(?P<a>on\s+or\s+(?:about|around)\s+|about\s+|around\s+|on\s+)?(?P<d>" + DATE_RX + r")", ch, re.I)
+        # an approximate date stays one: the notice then says "on or about"
+        row["memo_recd"] = (("about " if re.search(r"(?i)about|around", m.group("a") or "") else "")
+                            + _d(m.group("d"))) if m else ""
         m = re.search(r"presented\s+(?:for\s+(?:clearance|payment|collection)\s+)?(?:on\s+)?(" + DATE_RX + r")",
                       ch, re.I)
         row["pres"] = _d(m.group(1)) if m else ""

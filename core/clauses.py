@@ -208,7 +208,7 @@ def dispute_clause(docs) -> tuple[str, str] | None:
 
 
 def clause_index(docs, limit: int = 160) -> list[list[str]]:
-    """[[clause number, its text (first 400 characters)], …] for the numbered
+    """[[clause number, its text (first 1,200 characters)], …] for the numbered
     clauses of the attached papers. Stored on the case as `_clauses`, so the
     notice can cite the clause that actually carries each duty (round five:
     three duties were all put under the cure clause, 12.1)."""
@@ -218,7 +218,7 @@ def clause_index(docs, limit: int = 160) -> list[list[str]]:
             continue
         seen.add(cur)
         body = re.sub(r"^(?:clause\s+)?\d+(?:\.\d+)*\b[\s.)]+", "", text.strip(), flags=re.I)
-        out.append([cur, re.sub(r"\s+", " ", body)[:400]])
+        out.append([cur, re.sub(r"\s+", " ", body)[:1200]])
         if len(out) >= limit:
             break
     return out
@@ -252,4 +252,45 @@ def jurisdiction_clause(docs) -> tuple[str, str, bool] | None:
                 excl = bool(m.group(2) or m.group(3))
                 if place and place.split()[0] not in _NOT_PLACE:
                     return cur, place, excl
+    return None
+
+
+# Goods in the other side's hands: the duty to keep them safe. A notice for
+# goods lost in a fire at the transporter's godown cited only the insurance and
+# sub-contracting clauses (round six).
+_CUSTODY_RX = re.compile(r"(?i)\bsafe\s+custody\b|\bsafe-?\s?keeping\b|\b(?:all\s+)?(?:due|reasonable|proper)\s+care\s+of\s+"
+                         r"(?:the\s+|all\s+)?(?:goods|stocks?|products|consignments?)\b|\b(?:keep|store|hold)\b[^.]{0,60}"
+                         r"\b(?:goods|stocks?|products)\b[^.]{0,40}\b(?:safe|secure)(?:ly)?\b")
+
+
+def custody_clause(index) -> tuple[str, str] | None:
+    """(clause number, its text) of the duty to keep the goods safe, from
+    `_clauses`. Only a duty laid on the other side ("shall")."""
+    for no, body in index or []:
+        for sent in _sentences(str(body)):
+            if (_CUSTODY_RX.search(sent) and re.search(r"(?i)\bshall\b", sent)
+                    and not re.match(r"(?i)\s*(?:the\s+)?(?:company|ceat)\b", sent)):
+                return str(no), sent
+    return None
+
+
+_REPURCHASE_RX = re.compile(r"(?i)\b(?:company|ceat(?:\s+limited)?)\b(?P<mid>[^.;]{0,120}?)\b(?:re-?purchase|buy\s+back|purchase)\b"
+                            r"(?P<what>[^.;]{0,200})")
+
+
+def repurchase_option(index) -> tuple[str, str] | None:
+    """(clause, price phrase) of the Company's option to take back unsold stock
+    on termination: "17.1(b)", "invoice price less 5%"."""
+    for no, body in index or []:
+        body = str(body)
+        for m in _REPURCHASE_RX.finditer(body):
+            if not re.search(r"(?i)\boption\b|\bmay\b|\bentitled\b|\bright\b", m.group("mid") + m.group("what")[:40]):
+                continue
+            if not re.search(r"(?i)\bstocks?\b|\bgoods\b|\bproducts\b|\btyres\b|\bsame\b|\bit\b|\bthem\b", m.group("what")) \
+                    and not re.search(r"(?i)\b(?:stocks?|goods|products|tyres)\b[^.;]{0,30}?\bwhich\s+(?:the\s+)?$", body[:m.start()]):
+                continue
+            limbs = re.findall(r"(?:^|[\s;:,])\(([a-z])\)\s", body[:m.start()] + " ")
+            pr = re.search(r"(?i)\bat\s+(?:the\s+)?((?:original\s+|net\s+|landed\s+)?(?:invoice|dealer|purchase|cost)\s+(?:price|value)"
+                           r"(?:\s+less\s+(?:a\s+deduction\s+of\s+)?\d+(?:\.\d+)?\s*(?:%|per\s*cent\.?))?)", m.group("what"))
+            return str(no) + (f"({limbs[-1]})" if limbs else ""), (pr.group(1).strip() if pr else "")
     return None
