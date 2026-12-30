@@ -1198,9 +1198,9 @@ def test_a_loss_claim_is_not_called_dues_and_money_does_not_cure_the_breach():
     t = text("breach", _konark())
     assert "default in payment of outstanding dues" not in t
     assert "separate claim of INR 41,20,000/- (Rupees Forty One Lakh Twenty Thousand Only) for loss" in t
-    assert "remedy/cure the aforesaid breach within 30 (THIRTY) days from the date of receipt of this notice, " \
+    assert "remedy/cure the aforesaid breaches within 30 (THIRTY) days from the date of receipt of this notice, " \
            "and for that purpose to:" in t
-    assert "payment of it does not cure the breach" in t
+    assert "payment of it does not cure the breaches" in t
     assert "by paying to the Company" not in t and "pay to the Company the outstanding sum" not in t
 
 
@@ -2286,7 +2286,7 @@ def test_breach_obligations_facts_cap_and_cure():
             "the present claim: by its proviso, the limit does not apply and you are liable for the whole of the "
             "loss where the loss arises in circumstances in which you were in breach of Clause 9.1, or where the "
             "loss arises from your wilful default or that of any person to whom you have entrusted") in t
-    assert ("remedy/cure the aforesaid breach within 30 (THIRTY) days from the date of receipt of this notice, by "
+    assert ("remedy/cure the aforesaid breaches within 30 (THIRTY) days from the date of receipt of this notice, by "
             "maintaining the insurance") in t
     assert "reserving all rights" not in t
 
@@ -2763,7 +2763,7 @@ def test_clause_for_needs_a_clear_match():
 def test_breach_cure_leaves_out_money_and_reads_after_by():
     t = _r5_text("breach")
     cure = t[t.index("You are hereby called upon to remedy"):].split("\n\n")[0]
-    assert cure.startswith("You are hereby called upon to remedy/cure the aforesaid breach within 30 (THIRTY) days "
+    assert cure.startswith("You are hereby called upon to remedy/cure the aforesaid breaches within 30 (THIRTY) days "
                            "from the date of receipt of this notice, by:\n   (a) maintaining the insurance")
     assert "making good" not in cure and "41,20,000" not in cure
     assert "Separately, and in addition to curing the breach" in t
@@ -3614,3 +3614,73 @@ def test_round_seven_dealer_wording_that_cannot_be_put_right_is_flagged_and_thei
 ])
 def test_round_seven_the_noticee_is_you(said, want):
     assert C.noticee_named(said, "M/s Konark Roadlines Private Limited").lower() == want.lower()
+
+
+# Hosted check, 30.12.2026: four wording points the live redrafts showed.
+def test_round_seven_breaches_are_plural_all_through_or_not_at_all():
+    t = _r7_text("breach")
+    assert "The said breaches subsist" in t and "remedy/cure the aforesaid breaches within" in t
+    assert not re.search(r"\b(?:aforesaid|said|the) breach\b(?! of)", t), t        # the subject line too
+    one = text(*_r4("breach", obligation="Under Clause 9.1 the Transporter shall maintain insurance.", clause_no="9.1"))
+    if "The said breach subsists" in one or "the breach subsists" in one:
+        assert "aforesaid breach within" in one and "breaches" not in one
+
+
+@pytest.mark.parametrize("said,want", [
+    ("If the breach is not remedied, the Company may terminate.", "If the breaches are not remedied, the Company may terminate."),
+    ("Should you fail to cure the said breach within the period", "Should you fail to cure the said breaches within the period"),
+    ("The breach of Clause 9.1 is material.", "The breach of Clause 9.1 is material."),
+    ("any breach", "any breach"),
+])
+def test_round_seven_breach_to_breaches(said, want):
+    assert D._breaches(said) == want
+
+
+@pytest.mark.parametrize("last,gone", [
+    ("Proceedings, if required, are contemplated before the courts at Coimbatore.", True),
+    ("Any legal proceedings shall be subject to the jurisdiction of the courts at Coimbatore.", True),
+    ("Such proceedings will be instituted in the competent courts at Coimbatore.", True),
+    ("Proceedings for possession and damages will be filed before the courts at Coimbatore.", False),
+    ("Legal proceedings shall be subject to the exclusive jurisdiction of the courts at Coimbatore.", False),
+    ("Proceedings are contemplated before the courts at Chennai.", False),
+])
+def test_round_seven_the_courts_are_named_once(last, gone):
+    first = "If you do not comply, the Company will take back its equipment."
+    li = [first + " " + last, last]
+    out = D.one_forum(li, "Coimbatore")
+    assert (out == [last]) is gone and li[0] == (first if gone else first + " " + last)
+    assert li[1] == last                                     # a paragraph is never emptied
+
+
+def test_round_seven_generic_names_the_courts_once():
+    t = _r7_text("generic", jurisdiction="Coimbatore")
+    assert t.count("courts at Coimbatore") == 1 and "without prejudice" in t.lower() and "\n7. If the demands" in t
+    assert "last paragraph names the courts at Coimbatore" in _r7_notes("generic", jurisdiction="Coimbatore")
+
+
+def test_round_seven_the_record_is_not_repeated_in_the_para_wise_reply():
+    copy_ = "Copy was furnished to your client through the dealer on 09.11.2026."
+    kind, c = _r7("consumer")
+    insp = C.end_stop(c["inspection"].strip()) + " " + copy_
+    c["inspection"] = insp
+    before = c["paras"][5]["text"]
+    c["paras"][5]["text"] = before + " " + copy_
+    t, notes = text(kind, c), []
+    D.build(kind, c, notes)
+    assert t.count(copy_) == 1 and "We allowed the claim for three tyres" in t
+    assert any("already stated in the" in n and "Para 6" in n for n in notes)
+    # an answer that is nothing else is kept: a paragraph has to be answered
+    c["paras"][5]["text"] = copy_
+    assert text(kind, c).count(copy_) == 2
+
+
+def test_round_seven_supply_the_event_does_not_touch_is_not_asked_about():
+    kw = dict(mitigation="A surveyor was appointed on 13.12.2026.\n"
+              "CEAT can continue supply of 520 tyres of size 10.00-20 16PR from Nashik because that quantity is not affected.\n"
+              "Applications for movement passes may be made to the Tahsildar, Ambernath.")
+    notes = []
+    D.build(*_r7("fm", **kw), notes)
+    asked = next(n for n in notes if "Has CEAT taken this step?" in n)
+    assert "Tahsildar" in asked and "520" not in asked
+    assert any("does not affect" in n and "520 tyres" in n for n in notes)
+    assert "continue supply" not in _r7_text("fm", **kw)

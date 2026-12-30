@@ -1077,6 +1077,37 @@ def _jurisdiction(place: str, opener: bool = True) -> str:
     return t
 
 
+def _breaches(t: str) -> str:
+    """"the aforesaid breach" -> "the aforesaid breaches", with its verb."""
+    verb = {"is": "are", "has": "have", "was": "were", "continues": "continue", "subsists": "subsist", "remains": "remain"}
+    return re.sub(r"\b([Tt]he|[Ss]aid|[Aa]foresaid)(\s+(?:said|aforesaid))?\s+breach\b(?!\s+of\b)(?:(\s+)(is|has|was|continues|subsists|remains)\b)?",
+                  lambda m: m.group(1) + (m.group(2) or "") + " breaches" + ((m.group(3) + verb[m.group(4)]) if m.group(4) else ""),
+                  str(t or ""))
+
+
+def one_forum(li: list, place: str) -> list:
+    """Sentences that only name the courts the closing paragraph names again
+    ("Proceedings, if required, are contemplated before the courts at
+    Coimbatore."), taken out of the body in place. Returns what was removed."""
+    # only filler between "proceedings" and the courts: what the proceedings are
+    # for, or that the courts have exclusive jurisdiction, is not a repetition
+    filler = (r"(?:if|where|when|as|and|required|necessary|needed|any|are|is|will|shall|would|may|be|being|to|contemplated|proposed|filed|"
+              r"initiated|instituted|commenced|brought|taken|pursued|lie|subject|against|you)")
+    rx = re.compile(r"(?i)^(?:(?:any|all|such|the|legal|civil|court|said|further)\s+)*(?:proceedings?|suits?|actions?)(?:,?\s+" + filler
+                    + r")*,?\s+(?:before|in|to|of)?\s*(?:the\s+)?(?:jurisdiction\s+of\s+(?:the\s+)?)?(?:competent\s+|appropriate\s+)?"
+                    r"courts?\s+(?:at|in|of)\s+" + re.escape(place) + r"\s*\.?$")
+    gone = []
+    for i, x in enumerate(li):
+        if not isinstance(x, str):
+            continue
+        parts = C.sentences(x)
+        keep = [y for y in parts if not rx.match(y.strip())]
+        if keep and len(keep) < len(parts):
+            gone += [y for y in parts if y not in keep]
+            li[i] = " ".join(keep)
+    return gone
+
+
 # Where the agreement sends disputes to arbitration the notice does too, and
 # does not threaten the courts in its place (testers' decision for every type,
 # 28.12.2026). A cheque prosecution, a trade mark suit and a consumer complaint
@@ -1224,6 +1255,18 @@ def dealer_voice(text: str, case: dict) -> tuple[str, list]:
             odd.append(x)
         out.append(y)
     return (" ".join(out), odd) if out else (text, odd)
+
+
+def _said_already(answer: str, record: str) -> tuple[str, list]:
+    """(the answer without sentences the "For the record" paragraph states in
+    the same words, those sentences). An answer is never emptied."""
+    key = lambda x: re.sub(r"\W+", " ", C.finish(x, "consumer")).strip().lower()                    # noqa: E731
+    have = {key(x) for x in C.sentences(re.sub(r"^For the record:\s*", "", record or ""))}
+    parts = C.sentences(answer or "")
+    gone = [x for x in parts if len(x) >= 40 and key(x) in have]
+    if not gone or len(gone) == len(parts):
+        return answer, []
+    return " ".join(x for x in parts if x not in gone), gone
 
 
 ADMIT_PHRASE = "admit only to the limited extent stated below and deny the remainder"
@@ -2213,6 +2256,9 @@ _ONLY_ALLOWED = re.compile(r"(?i)\b(?:may|might|can|could|should|must|would)\b|\
                            r"entitled|eligible|required|advised|directed|requested|permissible|possible|proposed|contemplated|considered|"
                            r"open|to\s+(?:be\s+(?:obtained|applied|sought|made|taken|procured)|apply|obtain|seek))\b|\b(?:subject\s+to|under)\s+(?:consideration|discussion|evaluation)\b|"
                            r"^(?:permission|provision|option|possibility|entitlement|liberty)\b")
+
+
+_UNAFFECTED = re.compile(r"(?i)\b(?:not|un)[\s-]*(?:affected|prevented|impacted)\b|\bunaffected\b")
 
 
 def only_allowed(x: str) -> bool:
@@ -3257,6 +3303,7 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             body.append(Block("p", text=f"For the record: we received the warranty claim on {claim}."))
             note("A warranty-claim date is recorded but no inspection finding, so the reply states only that "
                  "the claim was received — it asserts no outcome. Add the finding if there was one.")
+        record_ = " ".join(b.text for b in body if b.kind == "p" and str(b.text or "").startswith("For the record:"))
         _insp_raw = str(case.get("inspection") or "")
         body.append(Block("p", text=governing_act_para(case, _insp_raw,
                                                         part=part_accepted(case, _insp_raw))))
@@ -3287,6 +3334,9 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             phrase, ptext, pnote = para_stance(p)
             note(pnote)
             ptext = _dealer_said(ptext, f"Para {p.get('n')}")
+            ptext, twice_ = _said_already(ptext, record_)
+            for x_ in twice_:
+                note(f"Para {p.get('n')}: “{C.strip_end(x_)}” is already stated in the “For the record” paragraph, so it is not repeated.")
             # "The remaining demands are addressed separately in the demands
             # table": a pointer, not an answer. It once hid the demands
             # paragraph and pointed at a table the reply does not have. It now
@@ -3777,6 +3827,13 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             cure = TP("breach", "You are hereby called upon to remedy",
                       "You are hereby called upon to remedy/cure the aforesaid breach within "
                       "{{CURE_PERIOD}} from the date of receipt of this notice.", av)
+            # "The said breaches subsist", then "cure the aforesaid breach"
+            # (hosted check, 30.12.2026): one number all through.
+            plural_ = "breaches subsist" in subsist_
+            brs_ = "breaches" if plural_ else "breach"
+            if plural_:
+                cure = _breaches(cure)
+                subject = _breaches(subject)
             # The cure must undo the breach. Money cures non-payment and nothing
             # else: "cure the lapsed policy by paying" would let them pay, keep
             # the goods uninsured and take away CEAT's right to terminate.
@@ -3823,12 +3880,12 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
             if due_ and not pay_breach:
                 owed_ = to_float(case.get("dues")) and not loss_claim(case)
                 what_ = ("being the dues outstanding to the Company under the Agreement" if owed_ else
-                         "towards the loss caused to the Company by reason of the said breach")
-                li.append(f"Separately, and in addition to curing the breach, you are called upon to pay to the "
+                         "towards the loss caused to the Company by reason of the said " + brs_)
+                li.append(f"Separately, and in addition to curing the {brs_}, you are called upon to pay to the "
                           f"Company, within the said period, the sum of {inr(due_)} ({to_words(due_)}), {what_}"
                           + (f", together with interest at {rate_}% per annum until realisation" if rate_ else "")
-                          + ". This is a separate claim: payment of it does not cure the breach, and curing "
-                            "the breach does not discharge it.")
+                          + f". This is a separate claim: payment of it does not cure the {brs_}, and curing "
+                            f"the {brs_} does not discharge it.")
             for extra_ in (stock_para(case, note=note), cap_para(case)):
                 if extra_:
                     li.extend(extra_) if isinstance(extra_, list) else li.append(extra_)
@@ -3840,9 +3897,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 T.record("breach", "paragraph beginning “Should you fail to cure the breach”")
             cq, cnote = C.fit_consequences(case.get("consequences"), case, p6)
             note(cnote)
-            li.append(cq or (p6 or "Should you fail to cure the breach within the said period, the Company "
-                             "shall be constrained to {{CONSEQUENCES}}, at your entire risk as to costs and "
-                             "consequences.").replace("{{CONSEQUENCES}}", blank("consequences")))
+            cq = cq or (p6 or "Should you fail to cure the breach within the said period, the Company "
+                        "shall be constrained to {{CONSEQUENCES}}, at your entire risk as to costs and "
+                        "consequences.").replace("{{CONSEQUENCES}}", blank("consequences"))
+            li.append(_breaches(cq) if plural_ else cq)
             li.append(TP("breach", "This notice is issued without prejudice",
                          "This notice is issued without prejudice to the Company's rights and remedies, all of "
                          "which are expressly reserved."))
@@ -4389,9 +4447,16 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                 steps_ = [re.sub(r"(?:;\s*(?:and|or)|[;.,])\s*$", "", x.strip()) for x in msubs] or (
                     C.as_items(case.get("mitigation")))
                 steps_, may_ = allowed_steps(steps_)
+                # "can continue supply of 520 tyres … because that quantity is not
+                # affected" is no step to ask about (hosted check, 30.12.2026)
+                same_ = [x for x in may_ if _UNAFFECTED.search(x)]
+                may_ = [x for x in may_ if x not in same_]
+                if same_:
+                    note("Left out of the mitigation steps, because it is about supply the event does not affect: "
+                         + "; ".join(f"“{C.strip_end(x)}”" for x in same_) + ". Nothing needs to be added for it.")
                 if may_:
                     note("Left out of the mitigation steps, because it says what may be done and not what the Company has done: "
-                         + "; ".join(f"“{C.strip_end(x)}”" for x in may_) + ". Has CEAT taken this step? If so, put it in the "
+                         + "; ".join(f"“{C.strip_end(x)}”" for x in may_) + ". Has CEAT taken " + ("these steps" if len(may_) > 1 else "this step") + "? If so, put it in the "
                          "answer as something done, with its date, and keep the proof.")
                 steps_, est_, sup_ = mitigation_steps(steps_, case)
                 if est_:
@@ -4399,9 +4464,9 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                          "step taken: " + "; ".join(f"“{C.strip_end(x)}”" for x in est_) + ".")
                 if sup_:
                     note(f"The supply from another plant is stated as a mitigation step (“{sup_}”).")
-                if not steps_ and (may_ or est_):
+                if not steps_ and (may_ or same_ or est_):
                     mlead, msubs = "", []
-                if steps_ and (may_ or est_ or sup_ or msubs):
+                if steps_ and (may_ or same_ or est_ or sup_ or msubs):
                     base_ = (f"The Company is taking the following step{'s' if len(steps_) > 1 else ''} to mitigate the effect of the said event"
                              + mit_req)
                     msubs = C.punctuate(steps_) if len(steps_) > 1 else []
@@ -4633,6 +4698,10 @@ def build(kind: str, case: dict, notes: list | None = None) -> tuple[str, list[B
                                                  ("reason", "price_working", "pre_orders", "_narrative")))
 
     arb_said = _arbitrate_all(li, case, kind, note)
+    forum_ = court_place(str(case.get("jurisdiction") or "").strip())
+    if forum_ and kind in ("recovery", "breach", "termination", "generic") and not arb_clause(case):
+        for x_ in one_forum(li, forum_):
+            note(f"“{C.strip_end(x_)}” was left out of the body, because the last paragraph names the courts at {forum_}.")
 
     # ---------------------------------------------------------- assemble ---
     prior = _prior_para(kind, case, note) if kind in ("s138", "recovery", "breach", "termination") else ""
