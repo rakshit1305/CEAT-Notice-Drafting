@@ -107,6 +107,7 @@ LABELS = {
     "fm_notice_clause": "Sub-clause requiring the notice", "fm_notice_days": "Days allowed for the notice",
     "fm_def_clause": "Sub-clause defining force majeure", "fm_relief_clause": "Sub-clause suspending performance",
     "fm_mitigate_clause": "Sub-clause on mitigation", "fm_continue_clause": "Sub-clause on termination",
+    "fm_schedule": "Delivery schedule number",
     "fm_payment_clause": "Sub-clause: force majeure does not excuse money already due",
     "fm_end_clause": "Sub-clause requiring notice when the event ends",
     "fm_end_days": "Days allowed for the notice that the event has ended",
@@ -611,6 +612,10 @@ QUESTIONS: dict[str, list[Q]] = {
           hint="One line per month or delivery: period | scheduled | delivered | pending | due "
                "date. A table is far harder to dispute later than the same figures in a sentence.",
           ph="September 2026 | 400 | 160 | 240 | 25.09.2026"),
+        Q("fm_sched", "What is the number of the delivery schedule or order affected?", ["fm_schedule"], kind="text",
+          hint="Read from the papers when they are attached. It identifies the obligations affected, so the notice "
+               "prints it with the quantities and where force majeure is invoked.",
+          ph="e.g. MCW/DS/2026/12"),
         Q("cont", "What happens if the event continues?", ["fm_continue"],
           hint="Most force majeure clauses let either side terminate or renegotiate if the event "
                "runs beyond a stated period.",

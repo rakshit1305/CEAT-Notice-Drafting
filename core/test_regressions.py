@@ -2901,7 +2901,8 @@ def test_fm_table_claims_only_the_affected_rows():
     t = _r5_text("fm")
     assert "December 2026 - 11R22.5 16PR, Ambernath | 900 | 0 | 900 |" in t
     # every row stays, and the Claimed column says which are claimed (28.12.2026)
-    assert "in respect of the quantities shown as claimed below:" in t
+    assert ("in respect of the quantities under the December 2026 Schedule No. MCW/DS/2026/12 shown as claimed below:"
+            in t)                                            # the schedule is named (29.12.2026)
     assert "Nashik | 520 | 0 | 520 | Nil |" in t and "Total | 2,400 | 0 | 2,400 | 900 |" in t
     # totals are grouped
     t2 = _r5_text("fm", quantities=[dict(period="December 2026", sched="2400", done="0", pend="2400",
@@ -3406,4 +3407,210 @@ def test_round_six_a_step_an_order_only_allows_is_shown_not_stated():
         _1="The Company applied to the Tahsildar, Dombivli for movement passes.",
         _2="Priority allocation on recommissioning will be given to the affected schedule."))
     assert "Tahsildar" not in f.values["mitigation"] and "Priority allocation on recommissioning" in f.values["mitigation"]
-    assert any("Movement passes may be obtained" in n and "Consider adding" in n for n in f.notes)
+    assert any("Movement passes may be obtained" in n and "do not show that CEAT took it" in n for n in f.notes)
+
+
+# ---------------------------------------------------------------- round seven
+# "CEAT_Console_Gaps_29122026": seven gaps in the drafts of 29.12.2026, and what
+# reading those drafts in full turned up beside them.
+from core import fixtures_round7 as R7                       # noqa: E402
+from core import validate as V                                # noqa: E402
+
+
+def _r7(name, **kw):
+    kind, c = R7.CASES[name]
+    return kind, dict(copy.deepcopy(c), **copy.deepcopy(kw))
+
+
+def _r7_text(name, **kw):
+    return text(*_r7(name, **kw)).replace("\u201c", '"').replace("\u201d", '"').replace("\u2019", "'")
+
+
+def _r7_notes(name, **kw):
+    notes = []
+    D.build(*_r7(name, **kw), notes)
+    return " | ".join(notes)
+
+
+@pytest.mark.parametrize("name,must,never", [
+    ("s138", ["been an authorised dealer of the Company under dealer code CEAT/E/GHY/0318, on credit terms of 30 (thirty) days "
+              "from the date of invoice."], ["That dealership", "the Company/E/GHY"]),
+    ("fm", ["the December 2026 Schedule No. MCW/DS/2026/12 shown as claimed below:", "as Clause 14.3 requires",
+            "invokes force majeure in respect of the December 2026 Schedule No. MCW/DS/2026/12",
+            "at the Company's Ambernath Plant, MIDC Addl. Ambernath, District Thane"],
+     ["movement passes", "Tahsildar", "14.2, 14.3", "Clauses 14.2 and 14.3 require"]),
+    ("consumer", ["Sahyadri Tyre House, Pune describes itself as an authorised dealer of the Company", "We allowed the claim",
+                  "Our records do not contain proof"], ["We record identify", "this draft", "CEAT allowed", "as an authorised dealer. "]),
+    ("breach", ["your transit godown"], ["godown of M/s Konark Roadlines", "it has entrusted"]),
+    ("cnd", ["14.02.1975", "13.02.2032"], ["goods: tyres", "applied 1975"]),
+    ("price", ["the movement in the Composite Raw Material Index"], ["the reason composite", "owing to composite"]),
+    ("renewal", ["Mr. Jignesh Patel"], ["Mr. Jignesh Patel, Designated Partner", "stock/property"]),
+])
+def test_round_seven_tester_gaps(name, must, never):
+    t = _r7_text(name)
+    for m in must:
+        assert m in t, m
+    for n in never:
+        assert n not in t, n
+
+
+@pytest.mark.parametrize("name", list(R7.CASES))
+def test_round_seven_every_paragraph_is_a_sentence_and_names_no_working_paper(name):
+    kind, c = _r7(name)
+    assert not V.own_workings_left(text(kind, c))
+    r = validate(kind, c)
+    assert not [x for s, x in r.flags if s == "crit" and "sentence" in x], r.flags
+
+
+@pytest.mark.parametrize("said,want", [
+    ("dealer code CEAT/E/GHY/0318, dealership, 30 days credit",
+     "an authorised dealer of the Company under dealer code CEAT/E/GHY/0318, on credit terms of 30 (thirty) days"),
+    ("Dealership since 2019; code CEAT/E/GHY/0318", "an authorised dealer of the Company since 2019 under dealer code CEAT/E/GHY/0318."),
+    ("non-exclusive dealership\ndealer code CEAT/E/GHY/0318\npayment within 30 days of invoice",
+     "a non-exclusive dealer of the Company under dealer code CEAT/E/GHY/0318, on credit terms of 30 (thirty) days"),
+    ("Distributor; credit terms: 60 days", "a distributor of the Company, on credit terms of 60 (sixty) days"),
+])
+def test_round_seven_dealing_notes_become_one_sentence(said, want):
+    out, note = C.fit_background(said, {}, False)
+    assert want in out and ";" not in out and not note and not C.not_a_sentence(out)
+    assert "Noticee No. 1 has" in C.fit_background(said, {}, True)[0]
+
+
+@pytest.mark.parametrize("said", ["dealer; Guwahati; good payer", "dealership; long standing"])
+def test_round_seven_notes_that_make_no_sentence_are_left_out_with_a_note(said):
+    out, note = C.fit_background(said, {}, False)
+    assert out == "" and "one sentence" in note
+
+
+@pytest.mark.parametrize("said,bad", [
+    ("That dealership; dealer code X/1; credit terms are 30 days.", True),
+    ("The equipment on loan.", True), ("No cover from 01.11.2026.", True),
+    ("The dealer paid late; long standing.", True),
+    ("That you are liable.", False), ("The Company relies on the agreement; the invoices; and the return memo.", False),
+    ("The Company relies on: the agreement; the invoices.", False),
+    ("The goods were lost in the fire; the insurer was told.", False),
+])
+def test_round_seven_a_paragraph_needs_a_verb(said, bad):
+    assert bool(C.not_a_sentence(said)) is bad
+
+
+@pytest.mark.parametrize("step,only", [
+    ("Applications for movement passes may be made to the Tahsildar, Ambernath.", True),
+    ("The Company may apply for passes.", True), ("The Company is entitled to seek a pass.", True),
+    ("Passes are to be obtained from the Tahsildar.", True), ("Movement is permitted with a pass.", True),
+    ("CEAT could shift production to Halol.", True),
+    ("The Company applied on 14.12.2026 to the Tahsildar for a pass so that despatch may resume.", False),
+    ("Application made to the Tahsildar for a movement pass.", False),
+    ("Available stock is to be allocated on priority to the MCW December schedule.", False),
+    ("A surveyor was appointed, who may visit again.", False), ("Goods are being moved as the order allows.", False),
+])
+def test_round_seven_a_permission_is_not_a_step(step, only):
+    assert D.only_allowed(step) is only
+
+
+def test_round_seven_the_permission_is_asked_about_and_the_other_steps_stay():
+    t = _r7_text("fm")
+    assert "(a) a surveyor was appointed on 13.12.2026" in t.lower() and "600 tyres of size 295/80 R22.5 from Nashik" in t
+    assert "Has CEAT taken this step?" in _r7_notes("fm")
+    alone = _r7_text("fm", mitigation="Applications for movement passes may be made to the Tahsildar, Ambernath.")
+    assert "Tahsildar" not in alone and "is taking the following step to mitigate" in alone
+
+
+@pytest.mark.parametrize("paper,no", [
+    ("Schedule No.: MCW/DS/2026/12", "MCW/DS/2026/12"), ("Delivery Schedule No | MCW/DS/2026/12 | Date", "MCW/DS/2026/12"),
+    ("DELIVERY SCHEDULE\nRef: MCW/DS/2026/12", "MCW/DS/2026/12"), ("Schedule No. MCW/DS/\n2026/12", "MCW/DS/2026/12"),
+    ("Delivery schedule number MCW-26/12", "MCW-26/12"), ("Schedule No. 1 to the Agreement", ""), ("Schedule: A", ""),
+    ("schedule 14.12.2026/16.12.2026", ""), ("the December schedule 295/80 R22.5", ""),
+])
+def test_round_seven_schedule_number_is_read_whole_or_not_at_all(paper, no):
+    assert (K.schedule_no([paper]) or "") == no
+
+
+def test_round_seven_a_schedule_number_only_in_the_papers_is_flagged():
+    kind, c = _r7("fm", fm_schedule="")
+    c["quantities"] = [dict(r, period=r["period"].replace("MCW/DS/2026/12", "").strip()) for r in c["quantities"]]
+    assert "MCW/DS/2026/12" not in text(kind, c)
+    r = validate(kind, c, [A.Doc(name="schedule.txt", text="Delivery Schedule No. MCW/DS/2026/12 dated 16.11.2026")])
+    assert any(s == "crit" and "MCW/DS/2026/12" in x for s, x in r.flags)
+
+
+@pytest.mark.parametrize("said,want", [
+    ("as Clauses 14.2, 14.3 requires:", "as Clauses 14.2 and 14.3 require:"),
+    ("Clauses 9.1, 11.1 and 12.1 provides that", "Clauses 9.1, 11.1 and 12.1 provide that"),
+    ("The breach of Clauses 3.1 and 9.1 is material.", "The breach of Clauses 3.1 and 9.1 is material."),
+])
+def test_round_seven_plural_clauses_take_a_plural_verb(said, want):
+    assert C.finish(said, "breach") == want
+
+
+@pytest.mark.parametrize("said,want", [
+    ("CEAT records identify the dealer.", "Our records identify the dealer."),
+    ("CEAT records reveal no claim.", "Our records reveal no claim."),
+    ("CEAT records also prove supply.", "Our records also prove supply."),
+    ("As per CEAT records, the claim was lodged.", "As per our records, the claim was lodged."),
+    ("CEAT records that the claim was late.", "We record that the claim was late."),
+    ("CEAT records its objection.", "We record its objection."),
+    ("CEAT requested a copy.", "We requested a copy."),
+    ("CEAT branded tyres were sold.", "CEAT branded tyres were sold."),
+])
+def test_round_seven_ceat_records_noun_or_verb(said, want):
+    assert C.finish(said, "consumer") == want
+
+
+@pytest.mark.parametrize("said,want", [
+    ("The documents supplied for this draft do not show it.", "The documents do not show it."),
+    ("Our records, as provided for the draft, show the sale.", "Our records show the sale."),
+    ("The records available for drafting this reply are silent.", "The records are silent."),
+    ("The demand draft for INR 5,000/- was returned.", "The demand draft for INR 5,000/- was returned."),
+    ("The terms in this draft agreement stand.", "The terms in this draft agreement stand."),
+])
+def test_round_seven_the_draft_is_never_named(said, want):
+    got = C.finish(said, "consumer")
+    assert got == want and not V.own_workings_left(got)
+
+
+@pytest.mark.parametrize("said,held", [
+    ("as recorded in our internal email", True), ("The drafting console could not read the memo", True),
+    ("This draft reply is based on the uploaded document", True),
+    ("the console was damaged", False), ("The demand draft was returned", False), ("\u201cin this draft\u201d, the notice says", False),
+])
+def test_round_seven_a_notice_naming_the_console_or_internal_papers_is_held(said, held):
+    assert bool(V.own_workings_left(said)) is held
+
+
+def test_round_seven_naming_the_draft_holds_the_notice():
+    kind, c = _r7("consumer")
+    c["paras"][6]["text"] = "This draft reply does not deal with the hire charges."
+    assert any("draft" in b for b in validate(kind, c).blockers)
+
+
+@pytest.mark.parametrize("said", [
+    "Sahyadri Tyre House is our authorised dealer.",
+    "We confirm that M/s Sahyadri Tyre House is an authorised CEAT dealer.",
+    "Our records show M/s Sahyadri Tyre House, Pune as an authorised dealer of CEAT Limited and invoice STH/1 dated 14.03.2026.",
+    "The tyres were sold by M/s Sahyadri Tyre House, an authorised dealer of CEAT, on 14.03.2026.",
+    "As per our records, the dealer was appointed as an authorised dealer of CEAT.",
+])
+def test_round_seven_one_position_on_the_dealer(said):
+    c = dict(dealer="M/s Sahyadri Tyre House, Pune", dealer_authorised="Yes")
+    got, odd = D.dealer_voice(said, c)
+    assert "describes itself as an authorised dealer of the Company" in got and not odd
+    assert "Company and invoice" not in got and ", The dealer" not in got
+
+
+def test_round_seven_dealer_wording_that_cannot_be_put_right_is_flagged_and_theirs_is_left():
+    c = dict(dealer="M/s Sahyadri Tyre House, Pune", dealer_authorised="Yes")
+    for said in ("CEAT appointed M/s Sahyadri Tyre House as authorised dealer in 2019.", "M/s Sahyadri Tyre House was authorised by us."):
+        assert D.dealer_voice(said, c)[1] == [said]
+    theirs = "The Said Notice says it bought from your authorised dealer M/s Sahyadri Tyre House."
+    assert D.dealer_voice(theirs, c) == (theirs, [])
+
+
+@pytest.mark.parametrize("said,want", [
+    ("The insurance policy No. GIT/OR/2025/44187 for M/s Konark Roadlines Private Limited expired on 31.10.2026.",
+     "your insurance policy No. GIT/OR/2025/44187 expired on 31.10.2026."),
+    ("A fire occurred at the transit godown of M/s Konark Roadlines Private Limited.", "A fire occurred at your transit godown."),
+    ("The goods were entrusted to M/s Konark Roadlines Private Limited.", "The goods were entrusted to you."),
+])
+def test_round_seven_the_noticee_is_you(said, want):
+    assert C.noticee_named(said, "M/s Konark Roadlines Private Limited").lower() == want.lower()

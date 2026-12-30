@@ -206,7 +206,11 @@ _KIND_RULES = {
         "text only where the user or CEAT's records answer that paragraph — leave them empty "
         "otherwise; never write CEAT's answer from your own view of the facts. Never refer in text "
         "to this form or its tables (\"the demands table\", \"addressed separately\"): the reply "
-        "has no such table, and the demands are answered from the demands rows.\n"
+        "has no such table, and the demands are answered from the demands rows. The other side reads text as it "
+        "stands: never mention the records \"provided\", this draft, the documents you were given or what was not "
+        "given to you. Say \"Our records do not contain …\".\n"
+        "- The dealer: do not say in text that CEAT has authorised it or that CEAT's records identify it as an "
+        "authorised dealer. That answer belongs in dealer_authorised only.\n"
         "- demands: one row per separate demand in the incoming notice (replace or refund, "
         "compensation, costs of the notice, …), each with its amount as stated."),
     "breach": (
@@ -268,9 +272,13 @@ _KIND_RULES = {
         "the counterparty is a company.\n"
         "- quantities: one row per month or delivery from the schedule or order — period, scheduled, "
         "delivered, pending, due date.\n"
-        "- mitigation: one step per line, and EVERY step the papers give — applications to "
-        "authorities (passes, permissions), allocations or priorities promised on recovery, "
-        "surveys, salvage, alternative supply from another plant — not only the first few. How long restoration will "
+        "- fm_schedule is the number of the delivery schedule or order affected, exactly as printed "
+        "(e.g. \"MCW/DS/2026/12\"). Never drop it from the rows or the text to shorten them.\n"
+        "- mitigation: one step per line, and EVERY step the papers show the Company HAS TAKEN, is taking or has "
+        "committed to take — applications it has made to authorities, allocations or priorities it has promised, "
+        "surveys, salvage, alternative supply from another plant — not only the first few. What an order or a "
+        "clause allows, invites or requires (\"applications for passes may be made to the Tahsildar\") is not a "
+        "step: leave it out, and say in \"missing\" that nothing shows whether CEAT did it. How long restoration will "
         "take is an estimate, not a step: put it in impact, never here. Each step as a sentence "
         "with its verb (\"A surveyor was appointed on 13.12.2026\"), not a note."),
     "price": (
@@ -1211,6 +1219,15 @@ def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found
     cl = v.get("clause_no") or case.get("clause_no")
     if kind == "fm" and cl:
         m = K.fm_map(docs, cl)
+        # The reading gave "14.2, 14.3" for the mitigation clause; 14.2 is the
+        # notice clause (29.12.2026). Where the agreement itself shows which
+        # sub-clause carries the rule, that one stands.
+        for role, key in (("definition", "fm_def_clause"), ("notice", "fm_notice_clause"),
+                          ("relief", "fm_relief_clause"), ("mitigate", "fm_mitigate_clause"),
+                          ("continue", "fm_continue_clause"), ("payment", "fm_payment_clause"),
+                          ("end_notice", "fm_end_clause")):
+            if m.get(role) and str(v.get(key) or "").strip() and not str(case.get(key) or "").strip():
+                v.pop(key)
         for role, key in (("definition", "fm_def_clause"), ("notice", "fm_notice_clause"),
                           ("relief", "fm_relief_clause"), ("mitigate", "fm_mitigate_clause"),
                           ("continue", "fm_continue_clause"), ("payment", "fm_payment_clause"),
@@ -1222,6 +1239,12 @@ def _clause_facts(kind: str, case: dict, docs: list[Doc], found: Found) -> Found
         if m.get("end_days"):
             put("fm_end_days", str(m["end_days"]),
                 f"Clause {m.get('end_notice')}: notice within {m['end_days']} days of the event ending")
+    if kind == "fm":
+        no_ = K.schedule_no(K._text_of(docs))
+        if no_:
+            if str(v.get("fm_schedule") or "").strip() and no_ not in str(v["fm_schedule"]):
+                v.pop("fm_schedule")
+            put("fm_schedule", no_, "the delivery schedule's number in the attached papers")
     # The numbered clauses themselves, so the notice can cite the clause that
     # carries each duty or part (round five). Read from the papers every time.
     idx = K.clause_index(docs)
@@ -1312,6 +1335,12 @@ _DOC_FACTS = {
 }
 
 
+def _only_allowed(x: str) -> bool:
+    """What an order allows or asks for is not a step anyone has taken."""
+    from .draft import only_allowed
+    return bool(only_allowed(x) or re.search(r"(?i)\b(?:may|can|could|should|required?|advised|recommend\w*|proposed?)\b", x))
+
+
 def _left_out(kind: str, answer: str, docs) -> list[tuple[str, str, str]]:
     """(what it is, the papers' sentence, the pattern) for each kind of fact
     the papers state and the answer does not."""
@@ -1381,12 +1410,16 @@ def _complete(kind: str, case: dict, docs: list[Doc], found: Found, chat=None) -
             s = re.sub(r"\s+", " ", str(got.get(str(i)) or "")).strip() if isinstance(got, dict) else ""
             # what an order allows or asks for is not a step anyone has taken:
             # shown to the person in a note, never stated in the notice
-            if kind == "fm" and re.search(r"(?i)\b(?:may|can|could|should|required?|advised|recommend\w*|proposed?)\b", t):
+            if kind == "fm" and _only_allowed(t):
                 continue
             if s and C.faithful(t, s)[0] and re.search("(?i)" + rx, s) and not re.search(r"(?i)\be-?mail|\binternal\b", s):
                 add[n] = C.strip_end(s) + "."
     for n, t, _r in miss:
-        if n not in add:
+        if n not in add and kind == "fm" and _only_allowed(t):
+            found.notes.append(f"The attached papers allow a step but do not show that CEAT took it ({n}): “{C.strip_end(t[:220])}”. "
+                               "It is not in the notice. If CEAT has taken it, add it to the answer as something done, with its "
+                               "date, and keep the proof.")
+        elif n not in add:
             found.notes.append(f"The attached papers state a fact the answer does not mention ({n}): “{C.strip_end(t[:220])}”. "
                                "Consider adding it.")
     if add:

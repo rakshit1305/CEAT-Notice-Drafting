@@ -491,3 +491,25 @@ def test_a_held_notice_does_not_say_everything_is_answered():
     shown = page_text(at) + " ".join(c.value for c in at.caption)
     assert "Memo received on" in shown and "Everything essential is now answered" not in shown
     assert "Deal with each point marked" in shown
+
+
+def test_the_schedule_number_is_read_from_the_paper_and_a_typed_one_is_kept():
+    """Round seven: MCW/DS/2026/12 dropped out of the notice (29.12.2026)."""
+    from core import fixtures_round7 as R7
+    paper = "DELIVERY SCHEDULE\nSchedule No.: MCW/DS/2026/12\nDate: 16.11.2026\n"
+
+    def run(typed):
+        at = load(start("fm"), "fm", dict(R7.fm, fm_schedule=typed))
+        at = attach(at, "fm", "schedule.txt", paper)
+        button(at, "go_fm").click().run()
+        assert not errors(at) and at.session_state["drafted"]["fm"] is True
+        return at
+
+    at = run("")
+    assert at.text_input(key=wk(at, "fm", "fm_sched")).value == "MCW/DS/2026/12"      # and shown in its box
+    case = at.session_state["case"]["fm"]
+    assert case["fm_schedule"] == "MCW/DS/2026/12"
+    from core import draft as D
+    t = D.to_text("fm", dict(case))
+    assert "Schedule No. MCW/DS/2026/12 shown as claimed below" in t and "movement passes" not in t
+    assert run("MCW/DS/2026/12-A").session_state["case"]["fm"]["fm_schedule"] == "MCW/DS/2026/12-A"

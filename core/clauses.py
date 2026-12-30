@@ -77,6 +77,33 @@ _FM_ROLES = (
 )
 
 
+def fm_role(text: str) -> str:
+    """What a force majeure sub-clause does: "notice", "mitigate", …"""
+    return next((role for role, rx in _FM_ROLES if re.search(rx, str(text or ""), re.I)), "")
+
+
+# The number a delivery schedule goes by: "Schedule No. MCW/DS/2026/12". Never
+# "Schedule No. 1", which is a part of the agreement.
+_SCHED_NO = re.compile(r"(?i)\b(?:(?:delivery|despatch|dispatch|supply|call-?off)\s+)?schedule\s*(?:(?:no|number|ref(?:erence)?)\b\.?\s*(?:no\b\.?)?"
+                       r"|(?=[:#]))\s*[:#|\u2013\u2014-]*\s*(?-i:(?P<no>(?=[A-Z0-9/-]*\d)(?=[A-Z0-9-]*/)[A-Z0-9]+(?:[/-][A-Z0-9]+){1,6}))")
+_SCHED_TOKEN = re.compile(r"(?<![\w/])[A-Z]{2,}(?:/[A-Z0-9]+)*/(?:DS|SCH|SCHED|DLS)/[A-Z0-9/-]*\d(?![\w/])")
+
+
+def schedule_no(texts) -> str:
+    """The delivery schedule's number, whole, from the papers or the answers."""
+    for t in texts or []:
+        # a page break inside the number is the page's: "MCW/DS/\n2026/12"
+        t = re.sub(r"(?<=[A-Z0-9]/)\s*\n\s*(?=[A-Z0-9])", "", str(t or ""))
+        m = _SCHED_NO.search(t)
+        if m:
+            return m.group("no")
+    for t in texts or []:
+        m = _SCHED_TOKEN.search(str(t or ""))
+        if m and re.search(r"(?i)\bschedule\b", str(t)):
+            return m.group(0)
+    return ""
+
+
 def fm_map(docs, clause_no) -> dict:
     """The force majeure clause, sub-clause by sub-clause: which one defines
     the event, which sets the notice period (and how many days), which

@@ -583,6 +583,67 @@ _CREDIT_TAIL = re.compile(r"(?i)^\s*(?:on\s+|with\s+)?(?:a\s+)?credit\s+(?:terms
                           r"(?:\([a-z\s-]+\)\s*)?days?\s+(?:from|of)\s+(?:the\s+)?(?:date\s+of\s+)?invoice(?:\s+date)?\s*\.?\s*$")
 
 
+_CREDIT_NOTE = re.compile(r"(?i)^(?:(?:on|with|the)\s+)?(?:a\s+)?(?:credit|payment)(?:\s+(?:terms?|period|limit))?\s*(?::|-|is|are|of|was|were|within)?\s*"
+                          r"(?:within\s+)?([1-9]\d{0,2})\s*(?:\([a-z\s-]+\)\s*)?days?(?:['\u2019])?(?:\s+credit)?(?:\s+(?:from|of)\s+(?:the\s+)?"
+                          r"(?:date\s+of\s+)?(?:the\s+)?invoice(?:\s+date)?)?$|"
+                          r"^([1-9]\d{0,2})\s*(?:\([a-z\s-]+\)\s*)?days?['\u2019]?\s+credit(?:\s+(?:from|of)\s+(?:the\s+)?(?:date\s+of\s+)?invoice"
+                          r"(?:\s+date)?)?$")
+_ROLE_NOTE = re.compile(r"(?i)^(?:an?\s+|the\s+)?((?:(?:non-exclusive|exclusive|authori[sz]ed|appointed|registered|existing|regular|CEAT)\s+){0,2})"
+                        r"(dealer|dealership|distributor|distributorship|stockist|stockistship)"
+                        r"(?:\s+(?:of|with|for|under)\s+(?:CEAT(?:\s+Limited)?|the\s+Company|us))?$")
+_CODE_NOTE = re.compile(r"(?i)^(?:(?:under|with|bearing|having)\s+)?(?:(?:dealer|distributor|account|customer)\s+)?code\s*(?:no\.?)?\s*[:\-]?\s*"
+                        r"((?=[A-Z0-9/\-]*\d)[A-Z0-9][A-Z0-9/\-]{3,})$")
+_SINCE_NOTE = re.compile(r"(?i)^(?:(?:appointed|dealing|dealings?|relationship|supplies)\s+)?(?:since|from|on|in)\s+((?:[A-Z][a-z]+\s+)?\d{4}|"
+                         r"\d{2}\.\d{2}\.\d{4})$")
+
+
+def dealing_notes(raw, multi: bool) -> str:
+    """"dealership; dealer code CEAT/E/GHY/0318; credit terms are 30 days from
+    invoice date" as one sentence. The notes are read one by one, in any order;
+    "" unless every one of them is understood."""
+    t = strip_end(house_dates(clean(raw)))
+    t = re.sub(r"(?i)^that\s+", "", t)
+    parts = [strip_end(x).strip(" -\u2013") for x in re.split(r"\s*[;\n]\s*|,\s+(?:and\s+)?|\.\s+(?=[A-Za-z])|\s+[\u2013\u2014]\s+", t)]
+    # "Dealership under dealer code X on credit terms of 30 days": one note, three facts
+    parts = [y.strip() for x in parts if x for y in re.split(
+        r"(?i)\s+(?=since\s)|\s+(?=(?:under|with|bearing)\s+(?:dealer\s+)?code\b)|\s+(?:and\s+)?(?=(?:on|with)\s+(?:a\s+)?credit\b)", x) if y.strip()]
+    if len(parts) < 2:
+        return ""
+    role = code = since = days = ""
+    qual = ""
+    for x in parts:
+        c, r, k, w = _CREDIT_NOTE.match(x), _ROLE_NOTE.match(x), _CODE_NOTE.match(x), _SINCE_NOTE.match(x)
+        if c and not days:
+            days = c.group(1) or c.group(2)
+        elif r and not role:
+            role = {"dealership": "dealer", "distributorship": "distributor", "stockistship": "stockist"}.get(
+                r.group(2).lower(), r.group(2).lower())
+            qual = re.sub(r"(?i)\b(?:appointed|registered|existing|regular|CEAT)\s*", "", r.group(1)).strip().lower()
+        elif k and not code:
+            code = k.group(1)
+        elif w and not since:
+            since = w.group(1)
+        else:
+            return ""
+    if not (role or code):
+        return ""
+    role = role or "dealer"
+    # CEAT gives a dealer code to the dealers it has authorised
+    qual = qual or ("authorised" if code else "")
+    who = "Noticee No. 1 has" if multi else "you have"
+    out = f"That {who} " + ("" if since else "at all material times ") + "been " + _article(" ".join(x for x in (qual, role) if x)) \
+          + " of the Company"
+    if since:
+        out += f" since {since}"
+    if code:
+        out += f" under dealer code {code}"
+    if days:
+        from .normalise import _num_words
+        n = int(days)
+        out += f", on credit terms of {n} ({_num_word(n) if n < 100 else _num_words(n).lower()}) days from the date of invoice"
+    return out + "."
+
+
 def _background_sentence(t: str, case, multi: bool) -> tuple[str, str]:
     """"That m/s Brahmaputra Auto LLP, Guwahati, Dealer Code CEAT/E/GHY/0318." is
     a label, not a sentence. Say what it records, or leave it out."""
@@ -616,7 +677,7 @@ def _background_sentence(t: str, case, multi: bool) -> tuple[str, str]:
         terms = f"on credit terms of {n} ({nw}) days from the date of invoice"
         if lab_:
             what = lower_first(lab_.group(2))
-            rest = re.sub(r"(?i)\bCEAT(?:\s+Limited)?\b", "the Company", lab_.group(3)).rstrip(" ,.")
+            rest = re.sub(r"(?i)\bCEAT(?:\s+Limited)?\b(?!/)", "the Company", lab_.group(3)).rstrip(" ,.")
             if not re.search(r"(?i)\bthe\s+company\b", rest):
                 rest = " of the Company" + rest
             art = "" if re.match(r"(?i)an?\s", what) else (lab_.group(1) or _article(what) + " ").lower()
@@ -637,6 +698,19 @@ def _background_sentence(t: str, case, multi: bool) -> tuple[str, str]:
 
 def fit_background(raw, case, multi: bool) -> tuple[str, str]:
     """The Section 138 'transaction background' paragraph (para 3)."""
+    said = dealing_notes(raw, multi)
+    if said:
+        return said, ""
+    txt, note = _fit_background(raw, case, multi)
+    bad = not_a_sentence(txt)
+    if bad:
+        return "", (f"The dealing answer reads as notes, not a sentence (\u201c{bad[:80]}\u201d), so the paragraph was left out. Write "
+                    "it as one sentence, e.g. \u201cAuthorised dealer since 2021 under dealer code \u2026, on credit terms of 30 days "
+                    "from the date of invoice\u201d.")
+    return txt, note
+
+
+def _fit_background(raw, case, multi: bool) -> tuple[str, str]:
     f = fitted(case, "background", raw)
     if f:
         if f.get("mode") == "omit" or not f["text"].strip():
@@ -1212,7 +1286,7 @@ def registered_marks(raw) -> tuple[list[dict], str]:
             ln = strip_end(re.sub(r"^(?:\(?\d{1,2}[.)]\s+|\([a-z]\)\s*|[-\u2022*\u2013]\s+)", "", ln)) if "\n" in str(raw) else ln
         t += ("" if not t else " " if t.endswith((":", ".")) else "; " if has and was else ". ") + ln
         was = has
-    t = strip_end(clean(t))
+    t = house_dates(strip_end(clean(t)))
     if len(_MARK_NO.findall(t)) < 1:
         return [], ""
     sents = sentences(t)
@@ -1251,7 +1325,7 @@ def registered_marks(raw) -> tuple[list[dict], str]:
             take(r"(?i),?\s*\b(?:date\s+of\s+application|applied(?:\s+for)?|application\s+dated?|filed)\s*(?:on|:)?\s*" + D_, "applied")
             take(r"(?i),?\s*\b(?:renewed|valid|registered|subsisting)\s+(?:up\s*to|until|till|through)\s*:?\s*" + D_, "valid")
             take(r"(?i),?\s*\bstatus\s*:?\s*(?:is\s+)?([A-Za-z]+(?:\s+[a-z]+)?)", "status")
-            left = re.sub(r"(?i)^\s*(?:for|in\s+respect\s+of|covering)\s+", "", re.sub(r"(?:\s*,\s*)+", ", ", rest).strip(" ,()|-\u2013\u2014"))
+            left = re.sub(r"(?i)^[\s,]*(?:for|in\s+respect\s+of|covering|(?:goods|services)(?:\s*(?:/|and)\s*services)?\s*:)\s*", "", re.sub(r"(?:\s*,\s*)+", ", ", rest).strip(" ,()|-\u2013\u2014"))
             if re.search(r"\d{2}\.\d{2}\.\d{4}|\d{5,}", left) or len(left) > 160:
                 return [], ""
             if left:
@@ -1469,6 +1543,13 @@ def fit_consequences(raw, case, tpl: str | None) -> tuple[str, str]:
     if mode == "conditional" and not multi_sentence(t):
         # the answer already states the condition — use it as the sentence
         return cap_first(t) + risk, ""
+    s_ = sentences(t)
+    if (len(s_) > 1 and re.match(r"(?i)(?:if|should|in\s+case|in\s+the\s+event)\b[^,]{8,160},\s*(?:then\s+)?(?:the\s+company|we|ceat"
+                                 r"(?:\s+limited)?)\s+(?:will|shall|may)\b", s_[0])):
+        # "If the demands are not complied with …, the Company will …": it was
+        # printed after "Should you fail to comply …:", the condition twice
+        # (generic, 29.12.2026)
+        return cap_first(strip_end(s_[0])) + risk + " " + " ".join(end_stop(cap_first(x)) for x in s_[1:]), ""
     lead = base.split("{{CONSEQUENCES}}")[0] if "{{CONSEQUENCES}}" in base else \
         "Should you fail to cure the breach within the said period, the Company shall be constrained to "
     return (lead + "take the following action" + risk.rstrip(".") + ": " + end_stop(cap_first(t))), ""
@@ -2025,7 +2106,7 @@ def fit_failed_as_parts(raw, case) -> dict:
 # Mithra occurred": the verb trailed eleven words of subject. A short head noun
 # followed by where it happened takes the verb straight after it.
 _EV_HEAD = re.compile(r"^((?:(?:an?|the)\s+)?(?:[a-z][\w-]*\s+){0,2}?[a-z][\w-]*)\s+"
-                      r"((?:at|in|near|across|within)\s+\S.*)$")
+                      r"((?:at|in|near|across|within|following|after|due\s+to|owing\s+to|caused\s+by)\s+\S.*)$")
 
 
 def _occurred(ev: str, verb: str = "occurred") -> str:
@@ -2045,6 +2126,8 @@ def fit_event(raw, case, date_txt: str, clause_txt: str) -> str:
     # sentences() knows "Order No." is not a sentence end: a bare split on
     # every full stop printed "… Thane Order No has occurred …" and pushed the
     # order's number into the next sentence (final fix list, round four).
+    # "at CEAT Limited, Ambernath Plant" -> "at the Company's Ambernath Plant"
+    t = re.sub(r"\bthe Company,\s+(?=(?:[A-Z][\w-]+\s+){1,3}(?:Plant|Factory|Works|Depot|Unit|Warehouse)\b)", "the Company's ", t)
     parts = sentences(t)
     head, rest = strip_end(parts[0]), " ".join(parts[1:]).strip()
     # "… Cyclone Mithra on 12.12.2026, together with …": the date is already
@@ -2436,7 +2519,11 @@ _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\u201c])")
 # "Report No. TS/WCA/..." and "Mr. Reddy" are not sentence ends
 _ABBREV = re.compile(r"(?:\b|\W)(?:No|Nos|Mr|Mrs|Ms|Dr|Shri|Smt|Ltd|Pvt|Co|Corp|Inc|Rs|INR|Sr|Jr|"
                      r"vs|viz|etc|i\.e|e\.g|p\.a|a\.m|p\.m|w\.e\.f|u/s|Cl|Sec|Art|Ref|Dt|Regn|"
-                     r"Reg|St|Rd)\.$", re.I)
+                     r"Reg|St|Rd|Addl|Distt|Dist|Opp|Nr|Extn|Estt|Bldg|Tal|Teh|Govt|Dept|Engg|Mfg|Bros|Asst|Dy|"
+                     r"Prof|Capt|Hon|Approx|Ind)\.$", re.I)
+# "A. K. Pathak", "G. S. Road": an initial, not the end of "Part A."
+_INITIAL = re.compile(r"(?<![\w.])(?<!Part )(?<!Annexure )(?<!Schedule )(?<!Class )(?<!Category )(?<!Block )(?<!Appendix )"
+                      r"(?:[A-Z]\.\s*)*[A-Z]\.$")
 
 
 def sentences(t: str) -> list[str]:
@@ -2445,7 +2532,7 @@ def sentences(t: str) -> list[str]:
         piece = piece.strip()
         if not piece:
             continue
-        if out and _ABBREV.search(out[-1]):
+        if out and (_ABBREV.search(out[-1]) or _INITIAL.search(out[-1])):
             out[-1] += " " + piece          # the split was after an abbreviation
         else:
             out.append(piece)
@@ -2660,7 +2747,22 @@ _SELF_PARTY_VERB = (r"(?:will|shall|is|was|are|were|has|have|had|may|can|does|di
                     r"disputed|accepts|accepted|rejects|rejected|issued|issues|supplied|supplies|"
                     r"appointed|appoints|received|receives|requested|requests|inspected|examined|"
                     r"agreed|agrees|terminated|terminates|owns|owned|records|recorded|notes|noted|"
-                    r"learnt|learned|states|stated|confirms|confirmed|offers|offered)\b")
+                    r"learnt|learned|states|stated|confirms|confirmed|offers|offered|"
+                    # any other past-tense verb ("CEAT allowed the claim", 29.12.2026); a word that
+                    # also describes a thing ("CEAT branded tyres") only when it takes an object
+                    r"(?!(?:brand|authori[sz]|approv|mark|register|relat|retread|label|emboss|mould|bas|engag|own)ed\b)[a-z]{2,}ed|"
+                    r"(?:authori[sz]|approv|mark|register|engag)ed(?=\s+(?:the|this|that|these|those|you|your|it|them|an?|any|no)\b))\b")
+# "CEAT records identify M/s … as …" is the Company's records with a verb after
+# them; "CEAT records that …" is the Company recording something. Two rounds
+# listed the verbs one at a time (support, then identify). What follows decides
+# instead: a determiner, a figure or a thing recorded makes "records" the verb.
+_RECORDS_IS_VERB = (r"(?=\s+(?:that|the|an?|its|their|your|this|these|those|no|only\s+(?:the|an?|that|\d|one|two|three|four|five|six|seven|eight|nine|ten)|here(?:by|in)?|as\s+follows|"
+                    r"with\s+(?:regret|concern)|receipt|acceptance|"
+                    r"(?!(?:mention|question|caution|condition)\b)[a-z]+(?:sion|tion|ment|ance)\b)\b|\s+[\d\u201c\"]|\s+(?-i:[A-Z]))")
+_CEAT_RECORDS = re.compile(r"(?i)(?:\b(?:the|these|those|such)\s+(?:said\s+)?)?\bCEAT(?:\s+(?:Limited|Ltd\.?))?\s+(?=(?:own\s+)?"
+                           r"(?:(?:internal|sales|service|claims?|inspection|dealer|warranty|account|despatch|dispatch)\s+)?records\b"
+                           r"(?!" + _RECORDS_IS_VERB[3:-1] + r"))")
+_CEAT_RECORDS_OF = re.compile(r"(?i)\b((?:as\s+per|per|from|in|on|with|under|by|to|against|of)\s+)(?:the\s+)?CEAT(?:\s+(?:Limited|Ltd\.?))?\s+(?=records\b)")
 _SELF_OBJ_LEAD = (r"(?:to|by|of|from|with|for|against|upon|on|towards|than|between|and|or|that|whom|"
                   r"pay|inform|notify|indemnify|reimburse|compensate|intimate)")
 # after the preposition, only where the name ends the noun phrase
@@ -2707,6 +2809,8 @@ def self_ref(t: str, kind: str = "") -> str:
     we = kind == "consumer"
 
     def run(s: str) -> str:
+        s = _CEAT_RECORDS_OF.sub(lambda m: m.group(1) + "CEAT's ", s)
+        s = _CEAT_RECORDS.sub("CEAT's ", s)
         # "CEAT records do not support …" (round six): the Company's records,
         # not "CEAT records" with a verb. It printed "We record do not support".
         s = re.sub(r"\bCEAT(?:\s+(?:Limited|LIMITED|Ltd\.?))?(?=\s+(?:own\s+)?(?:(?:internal|sales|service|claims?|"
@@ -2733,7 +2837,8 @@ def self_ref(t: str, kind: str = "") -> str:
             if not we:
                 return "the Company"
             return "we"
-        s = re.sub(not_we + r"\bCEAT(?:\s+(?:Limited|LIMITED|Ltd\.?))?" + keep + r"(?=\s+" + _SELF_PARTY_VERB + ")",
+        s = re.sub(not_we + r"\bCEAT(?:\s+(?:Limited|LIMITED|Ltd\.?))?" + keep + r"(?=\s+(?:(?:also|duly|already|never|then|thereafter|further|"
+                   r"accordingly|subsequently)\s+)?" + _SELF_PARTY_VERB + ")",
                    repl(subj), s)
         if we:
             # "we disputes" -> "we dispute"
@@ -2791,6 +2896,9 @@ def _finish_words(t: str) -> str:
     t = re.sub(r"\b([Oo]n) on (?=receipt|expiry|the\b)", r"\1 ", t)
     # "Under clause 1.1" beside "Clause 1.2 of the Agreement"
     t = re.sub(r"(?<![\w-])clause(s?)(?=\s+\d)", r"Clause\1", t)
+    # "As on the notice date 16.12.2026" (a field's label) -> "the date of this notice, …"
+    t = re.sub(r"(?i)\b(on|to|at|from|of|until|before|after|by)\s+(?:the\s+)?notice\s+date(?:\s+of)?\s+(\d{2}\.\d{2}\.\d{4})(,?)",
+               r"\1 the date of this notice (\2)\3", t)
     # "approx." in running text
     t = re.sub(r"\b[Aa]pprox\.(?=\s)", lambda m: "approximately" if m.group(0)[0] == "a" else "Approximately", t)
     # "28 nos" and "46 nos." -> one form
@@ -2939,6 +3047,101 @@ def pin_dash(t: str) -> str:
     return _PIN_RX.sub(one, t_)
 
 
+# "Our records provided for this draft do not contain …" tells the other side
+# that only some of the records were looked at (testers, 29.12.2026). The
+# phrase goes; validate holds the notice for any other that is left.
+_HANDED = (r"(?:provided|supplied|given|furnished|available|made\s+available|shared|uploaded|submitted|placed|used|consulted|"
+           r"reviewed|considered|relied\s+(?:up)?on)")
+_WORKING_TAIL = re.compile(
+    r"(?i),?\s*\(?\b(?:(?:which|that)\s+(?:are|were|have\s+been)\s+|as\s+)?(?:" + _HANDED + r"|attached)(?:\s+(?:to|with|before)\s+"
+    r"(?:us|me|the\s+(?:console|drafter|draftsman)))?\s+(?:for|in|with|to|when|while)\s+(?:the\s+)?(?:purposes?\s+of\s+)?"
+    r"(?:(?:preparing|preparation\s+of|drafting)\s+)?(?:(?:this|the|the\s+present)\s+(?:draft(?:ing)?\b(?:\s+(?:reply|notice|letter|response))?"
+    r"(?!\s+(?:agreement|deed|contract|settlement|order))|console|prompt)|drafting\s+(?:this|the)\s+(?:reply|notice|letter))\b\)?")
+_WORKING_RECORDS = re.compile(
+    r"(?i)\b(records?|documents?|papers|materials?|information|details|inputs|files?)\s+(?:(?:which|that)\s+(?:are|were)\s+)?" + _HANDED
+    + r"(?:\s+to\s+us)?\s+for\s+(?:the\s+purposes?\s+of\s+)?(?:preparing\s+)?this\s+(?:reply|notice|letter|response|exercise)\b")
+_CL_NO = r"\d+(?:\.\d+)*(?:\([a-z0-9]+\))*"
+_CL_LIST = re.compile(r"\bClauses\s+(" + _CL_NO + r"(?:\s*,\s*" + _CL_NO + r")*)\s*,\s*(" + _CL_NO + r")(?!\s*(?:,|and\b|&|to\b|or\b)\s*\d)(?![\d.]*\d)")
+_CL_SUBJ = re.compile(r"((?:^|[.;:,]\s+(?:as\s+|and\s+|but\s+)?|\b(?:as|that|because|which)\s+)Clauses\s+" + _CL_NO + r"(?:\s*(?:,|and|&)\s*"
+                      + _CL_NO + r")+(?:\s+of\s+the\s+Agreement)?\s+)(requires|provides|states|entitles|allows|permits|obliges|imposes|"
+                      r"carries|does|is|has|was|says|names|gives|sets|applies|contains|prohibits|obligates)\b")
+
+
+def own_workings(t: str) -> str:
+    """The notice without the console's words about its own inputs."""
+    # ", as provided for the draft," goes with both its commas
+    t = re.sub(_WORKING_TAIL.pattern + r"(,(?=\s))?", lambda m: m.group(1) if m.group(1) and m.group(0)[0] != "," else "", t)
+    return _WORKING_RECORDS.sub(r"\1", t)
+
+
+def clause_lists(t: str) -> str:
+    """"Clauses 14.2, 14.3 requires" -> "Clauses 14.2 and 14.3 require"."""
+    t = _CL_LIST.sub(r"Clauses \1 and \2", t)
+    irr = {"does": "do", "is": "are", "has": "have", "was": "were", "carries": "carry", "applies": "apply"}
+    return _CL_SUBJ.sub(lambda m: m.group(1) + irr.get(m.group(2), m.group(2)[:-1]), t)
+
+
+def noticee_named(t: str, name: str) -> str:
+    """The noticee company, named in the facts of a notice addressed to it:
+    "the transit godown of M/s Konark Roadlines Private Limited" is "your
+    transit godown" (29.12.2026). Only the noticee's own full name."""
+    bare = strip_end(re.sub(r"(?i)^m/s\.?\s+", "", str(name or "").strip()))
+    if len(bare.split()) < 2:
+        return t
+    words = [r"(?:Private|Pvt\.?)" if re.fullmatch(r"(?i)private|pvt\.?", w) else r"(?:Limited|Ltd\.?)"
+             if re.fullmatch(r"(?i)limited|ltd\.?", w) else re.escape(w) for w in bare.split()]
+    nm = r"(?:M/s\.?\s+)?" + r"\s+".join(words) + r"(?!\w)"
+
+    def run(x):
+        x = re.sub(r"(?i)\bthe\s+((?:[a-z][a-z-]*\s+){1,4}?)(?:of|belonging\s+to|owned\s+by|operated\s+by|run\s+by)\s+" + nm
+                   + r"(?:['\u2019]s)?", lambda m: "your " + m.group(1).strip(), x)
+        x = re.sub(r"(?i)(?<!\w)" + nm + r"['\u2019]s\b", "the Noticee's", x)
+        # "the insurance policy No. X for M/s Konark … expired": it is theirs
+        x = re.sub(r"(?i)\bthe\s+((?:[\w-]+\s+){0,6}?(?:polic(?:y|ies)|licen[cs]e|registration|permit|certificate|account)\b(?:[^.;,]|\.(?=\s*\w+/|\d)){0,60}?)"
+                   r"\s+(?:for|of|in\s+the\s+name\s+of|held\s+by|taken\s+by)\s+" + nm + r"(?=\s|[.,;]|$)", lambda m: "your " + m.group(1), x)
+        x = re.sub(r"(?i)(?<!\w)(by|to|from|with|against|upon)\s+" + nm, lambda m: m.group(1) + " you", x)
+        return re.sub(r"(?i)(?<!\w)" + nm + r"(?=\s+(?:\w+ed|has|had|is|was|did|does|wrote|said|sent|gave|made|told|took|paid|sold|"
+                      r"kept|began|continues|remains)\b)", "the Noticee", x)
+    return _outside_quotes(str(t or ""), run)
+
+
+# A numbered paragraph is a sentence: something is said of something. "That
+# dealership; dealer code CEAT/E/GHY/0318; credit terms are 30 days …" was
+# printed three rounds running. Broad on purpose: any verb will do.
+_ANY_VERB = re.compile(
+    r"(?i)\b(?:is|are|was|were|be|been|being|am|has|have|had|do|does|did|will|shall|would|should|may|might|can|cannot|could|must|"
+    r"(?!(?:authori[sz]|limit|regist|said|aforesaid|unpaid|relat|dat)(?:ed|er|ered)?\b)[a-z]{2,}(?:ed|ied)|"
+    r"dealt?|deals|made|makes?|gave|gives?|given|took|takes?|taken|held|holds?|sold|sells?|sent|paid|pays?|kept|keeps?|left|lost|met|"
+    r"put|ran|runs?|read|reads|said|says|told|wrote|stood|stands?|came|comes?|went|goes|began|begun|became|becomes?|brought|bought|"
+    r"found|lent|lies|lay|let|meant|means|sought|seeks?|shown?|shows|spoke|swore|understood|undertook|withdrew|withheld|broke|fell|"
+    r"calls?|requires?|provides?|states?|reserves?|denies|deny|relies|rely|admits?|disputes?|constitutes?|amounts?|subsists?|"
+    r"remains?|continues?|entitles?|confirms?|records?|includes?|claims?|terminates?|supplies|supply|imposes?|"
+    r"exceeds?|applies|apply|appears?|arises?|causes?|contains?|exists?|extends?|falls?|follows?|forms?|governs?|names?|"
+    r"objects?|owes?|owns?|permits?|prohibits?|refers?|represents?|serves?|treats?|uses?|describes?|identif(?:y|ies)|agrees?)\b")
+
+
+def not_a_sentence(t: str) -> str:
+    """The part of a paragraph with no verb in it, or "". A part after a
+    semicolon has to stand on its own too, unless it opens a list."""
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    if not t or "[\u25cf" in t or t.endswith(":"):
+        return ""
+    if not _ANY_VERB.search(t):
+        return t
+    first = sentences(t)[0]
+    if ":" in first or re.search(r"\u201c|\"", first):
+        return ""
+    parts = [x.strip() for x in first.split(";")]
+    if len(parts) > 1 and re.match(r"(?i)that\b", parts[0]) and not _ANY_VERB.search(parts[0]):
+        return parts[0]
+    if len(parts) > 1 and not _ANY_VERB.search(parts[0]) and len(parts[0].split()) <= 12:
+        return parts[0]
+    # "…; the invoice; and the memo" is a list, and may be short phrases
+    if len(parts) > 1 and not re.match(r"(?i)(?:and|or)\b", parts[-1]):
+        return next((x for x in parts[1:] if not _ANY_VERB.search(x)), "")
+    return ""
+
+
 def finish(t: str, kind: str = "") -> str:
     """The last pass over a paragraph or list item. See the section comment.
     Words inside quotation marks are the other side's or a witness's, and are
@@ -2946,8 +3149,10 @@ def finish(t: str, kind: str = "") -> str:
     t = str(t or "")
     if not t.strip():
         return t
+    t = _outside_quotes(t, own_workings)
     t = self_ref(t, kind)
     t = _outside_quotes(t, _finish_words)
+    t = _outside_quotes(t, clause_lists)
     t = _small_words(t)
     t = _outside_quotes(t, trade_mark)
     t = _outside_quotes(t, quiet)

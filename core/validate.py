@@ -181,6 +181,26 @@ _INTERNAL = re.compile(
     r"|tbc|tbd)\b|\bapprox\.(?=\s|$)")
 
 
+# The draft itself, or CEAT's own mail, named in the notice: held, not advised
+# (testers, 29.12.2026: "Our records provided for this draft …").
+_OWN_WORKINGS = re.compile(
+    r"(?i)\b(?:(?:for|in|with|to)\s+(?:this|the\s+present)\s+draft(?:ing)?\b(?!\s+(?:agreement|deed|contract|settlement|order))"
+    r"|this\s+draft\s+(?:reply|notice|letter|response)\b|drafting\s+(?:console|tool|process|instructions?|team)"
+    r"|(?:this\s+(?:console|drafter|prompt)|the\s+drafter)\s+(?:has|was|is|could|did|does|cannot|found|read)\b"
+    r"|the\s+(?:console|prompt)\s+(?:could\s+not|did\s+not|does\s+not|cannot|found|read)\b"
+    r"|(?:user|console|model)\s+inputs?\b|inputs?\s+(?:sheet|document|file)\b|\bas\s+per\s+(?:the\s+)?inputs?\b"
+    r"|(?<!your\s)uploaded\s+(?:document|paper|file|record|attachment)s?\b|records?\s+(?:provided|supplied|given)\s+to\s+(?:me|the\s+drafter)\b"
+    r"|(?:company|ceat(?:\s+limited)?)['\u2019]s\s+internal\s+(?:e-?mail|mail|note|memo|approval|discussion|correspondence)s?\b"
+    r"|our\s+internal\s+(?:e-?mail|mail|note|memo|approval|discussion|correspondence)s?\b)")
+
+
+def own_workings_left(text: str) -> list[str]:
+    """Phrases naming the draft, the console or CEAT's internal papers. Quoted
+    words are the other side's and are not counted."""
+    t = re.sub(r"\u201c[^\u201d]*\u201d", " ", text or "")
+    return list(dict.fromkeys(m.group(0) for m in _OWN_WORKINGS.finditer(t)))
+
+
 def internal_words(text: str) -> list[str]:
     """Each distinct internal phrase in the finished notice, as written."""
     seen, out = set(), []
@@ -310,6 +330,9 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
     if held_ and not (re.search(r"\d", held_) and re.search(r"(?i)INR|Rs\.?|₹|valu", held_)):
         add_flag("warn", "The Company's goods held by the noticee are described without both a quantity and a "
                          "value. Give both — the notice states them.")
+    for hit in own_workings_left(draft_text):
+        r.blockers.append(f"The notice names CEAT's own working papers or this draft: “{hit}”. The other side would read it. "
+                          "Take the phrase out of the answer it came from.")
     for hit in internal_words(draft_text):
         # A working note in the notice is a fault the other side would read:
         # critical, not advice (final fix list, round four).
@@ -1194,6 +1217,21 @@ def validate(kind: str, case: dict, docs=None, _carry=None) -> Report:
             add_flag("crit" if n.startswith(("Template drift", "LATE:")) else "warn", n)
         for l in C.lint(text):
             add_flag("warn", "Read-through: " + l)
+        # every numbered paragraph is a sentence, in every notice type
+        for b_ in blocks:
+            if b_.kind != "ol":
+                continue
+            for i_, it_ in enumerate(b_.items, 1):
+                bad_ = C.not_a_sentence(it_[0] if isinstance(it_, tuple) else it_)
+                if bad_:
+                    add_flag("crit", f"Read-through: paragraph {i_} is not a complete sentence — “{bad_[:120]}” has no verb. "
+                                     "Rewrite the answer it came from.")
+        if kind == "fm":
+            from . import clauses as K_
+            no_ = K_.schedule_no(K_._text_of(docs)) or DRAFT.fm_schedule(case)[1]
+            if no_ and no_ not in text:
+                add_flag("crit", f"Read-through: the delivery schedule number {no_} is in the papers or the answers but not in the "
+                                 "notice. It identifies the obligations affected — put it back.")
         # Visible on the page, and not for the lawyer to weigh: a quotation with
         # nothing in it (breach para 12, "which provides that “”"), and a pointer
         # to a table the notice does not have (the consumer reply's "demands table").
